@@ -11,9 +11,11 @@ import { SloController } from './adapters/driving/http/controllers/slo.controlle
 import { CorrelationController } from './adapters/driving/http/controllers/correlation.controller.js';
 import { AttributionController } from './adapters/driving/http/controllers/attribution.controller.js';
 import { IncidentsController } from './adapters/driving/http/controllers/incidents.controller.js';
+import { AgentController } from './adapters/driving/http/controllers/agent.controller.js';
 import { TelemetryModule } from './telemetry.module.js';
+import { ReasoningModule } from './reasoning.module.js';
 @Module({
-  imports: [PersistenceModule, TelemetryModule],
+  imports: [PersistenceModule, TelemetryModule, ReasoningModule],
   controllers: [
     AppController,
     HealthController,
@@ -24,6 +26,7 @@ import { TelemetryModule } from './telemetry.module.js';
     CorrelationController,
     AttributionController,
     IncidentsController,
+    AgentController,
   ],
   providers: [AppService],
 })

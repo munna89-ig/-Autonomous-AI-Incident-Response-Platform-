@@ -46,6 +46,7 @@ interface TopControlBarProps {
   onScenarioChange: (id: string) => void;
   onRefreshBackend: () => void;
   onLoadSampleFixture: () => void;
+  fixturePath: string | null;
   loadingFixture: boolean;
   operatorEmail?: string | null;
   onSignOut?: () => void;
@@ -65,6 +66,7 @@ export function TopControlBar({
   onScenarioChange,
   onRefreshBackend,
   onLoadSampleFixture,
+  fixturePath,
   loadingFixture,
   operatorEmail,
   onSignOut,
@@ -198,8 +200,8 @@ export function TopControlBar({
           <button
             type="button"
             onClick={onLoadSampleFixture}
-            disabled={loadingFixture || health.mode === "offline"}
-            title="POST /fixtures/load simulated/scenario-A.compact.json on live backend"
+            disabled={!fixturePath || loadingFixture || health.mode === "offline"}
+            title={fixturePath ?? "No live SLO fixture for this scenario"}
             className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed transition"
           >
             <Upload className="h-3.5 w-3.5" />

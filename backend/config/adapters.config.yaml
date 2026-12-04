@@ -4,11 +4,27 @@ telemetry: fixture
 # fixture: change events come from the imported fixture only.
 # git: also read infra/mesh and infra/services history from a local Git repository.
 changeEvents: fixture
+# rules | llm | fault (REASONING_ADAPTER env var overrides for live swap without code edits)
 reasoning: rules
 remediation: simulated
 persistence: typeorm
 notifications: in-app
 fixtureDirectory: fixtures
+agent:
+  faultFixture: fixtures/agentic/llm-faults.json
+  llmModel: gemini-flash-lite-latest
+  llmTimeoutMs: 15000
+  llmBreakerFailures: 2
+  llmBreakerCooldownMs: 30000
+  llmMaxConcurrent: 2
+  llmRetryBudget: 1
+  budget:
+    maxSteps: 10
+    maxToolCalls: 8
+    maxTokens: 12000
+    maxWallClockMs: 60000
+    maxActionsPerHour: 5
+    maxRepeatedPlans: 3
 endpoints:
   prometheus: http://prometheus:9090
   collectorExport: http://otel:8889

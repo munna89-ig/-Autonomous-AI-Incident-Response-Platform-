@@ -1,17 +1,23 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   checkBackendHealth,
+  evaluateSloStream,
   formatBst,
+  getAgentStatus,
   getAuditHistory,
   getServices,
   getSlos,
   loadFixturePath,
+  runLiveAgent,
+  setBackendKillSwitch,
   updateServiceSlo,
+  type LiveAgentRunResponse,
+  type LiveSloEvaluation,
 } from "@/lib/api";
-import { SCENARIOS } from "@/lib/scenarios";
+import { computeBudgetRemainingPct, SCENARIOS } from "@/lib/scenarios";
 import type {
   AuditEventItem,
   AutonomyLevel,
@@ -56,6 +62,19 @@ export function OperatorDashboard() {
   const [servicesOverride, setServicesOverride] = useState<
     Record<string, Partial<ServiceRecord>>
   >({});
+  const scenarioVersion = useRef(0);
+  const fixturePath = scenario.code === "F"
+    ? "simulated/demo-F.json"
+    : ["A", "B"].includes(scenario.code)
+      ? `simulated/scenario-${scenario.code}.compact.json`
+      : null;
+  const [savingService, setSavingService] = useState<string | null>(null);
+  const [activeStream, setActiveStream] = useState<string | null>(null);
+  const [liveEval, setLiveEval] = useState<LiveSloEvaluation | null>(null);
+  const [liveAgentRun, setLiveAgentRun] = useState<LiveAgentRunResponse | null>(
+    null,
+  );
+  const [runningAgent, setRunningAgent] = useState(false);
   const [lifecycle, setLifecycle] = useState<IncidentStatus>(
     scenario.lifecycle,
   );
@@ -97,10 +116,10 @@ export function OperatorDashboard() {
     if (h.alive) {
       try {
         const [rows, slos] = await Promise.all([getServices(), getSlos()]);
-        const sloMap = new Map(slos.map((s) => [s.service, s.objective]));
+        const sloByService = new Map(slos.map((s) => [s.service, s.objective]));
         const patch: Record<string, Partial<ServiceRecord>> = {};
         for (const row of rows) {
-          const effective = sloMap.get(row.id);
+          const effective = sloByService.get(row.id) ?? 0.999;
           patch[row.id] = {
             team: row.team,
             onEdgePath: row.on_edge_path,
@@ -120,6 +139,13 @@ export function OperatorDashboard() {
         setServicesOverride(patch);
       } catch {
         // Keep scenario defaults if /services or /slo is unavailable.
+      }
+      try {
+        const st = await getAgentStatus();
+        setKillSwitchActive(st.killSwitch.active);
+        if (st.killSwitch.active) setAutonomy("L0");
+      } catch {
+        // Agent status optional.
       }
     }
   }, []);
@@ -158,6 +184,11 @@ export function OperatorDashboard() {
 
   function handleScenarioChange(nextId: string) {
     const next = SCENARIOS.find((s) => s.id === nextId) ?? SCENARIOS[0];
+    scenarioVersion.current++;
+    setLiveEval(null);
+    setLiveAgentRun(null);
+    setActiveStream(null);
+    setLoadingFixture(false);
     setActiveScenarioId(next.id);
     setLifecycle(next.lifecycle);
     setRecoveryVerified(next.recoveryVerified);
@@ -167,10 +198,24 @@ export function OperatorDashboard() {
     setToast(`Loaded Scenario ${next.code}: ${next.name}`);
   }
 
-  function handleToggleKillSwitch() {
-    if (!killSwitchActive) {
-      setKillSwitchActive(true);
-      setAutonomy("L0");
+  async function handleToggleKillSwitch() {
+    const nextActive = !killSwitchActive;
+    setKillSwitchActive(nextActive);
+    setAutonomy(nextActive ? "L0" : "L1");
+    if (health.alive) {
+      try {
+        await setBackendKillSwitch(
+          nextActive,
+          `operator:${role.toLowerCase()}`,
+          nextActive
+            ? "Emergency Kill Switch engaged from Operator UI"
+            : "Kill Switch released from Operator UI",
+        );
+      } catch {
+        // Keep local toggle even if backend call fails.
+      }
+    }
+    if (nextActive) {
       pushAudit(
         "kill_switch.engaged",
         "Kill Switch activated: dropped all incidents to L0 Observe within 1 step and halted agent execution.",
@@ -178,14 +223,51 @@ export function OperatorDashboard() {
       );
       setToast("KILL SWITCH ENGAGED — Autonomy forced to L0 Observe.");
     } else {
-      setKillSwitchActive(false);
-      setAutonomy("L1");
       pushAudit(
         "kill_switch.released",
         "Kill Switch released by operator; autonomy restored to L1 Suggest.",
         "implemented",
       );
       setToast("Kill Switch released — Autonomy set to L1 Suggest.");
+    }
+  }
+
+  async function handleRunLiveAgent(adapter: "llm" | "rules" | "fault") {
+    setRunningAgent(true);
+    try {
+      const evidence = scenario.attribution.evidenceLinks.map((ev) => ({
+        id: ev.id,
+        source: ev.source,
+        timestamp: ev.timestampBst,
+        attributes: {
+          title: ev.title,
+          snippet: ev.snippet,
+          controlPlaneObject: scenario.attribution.controlPlaneObject,
+          field: scenario.attribution.field,
+          commit: scenario.attribution.changeEventId,
+        },
+      }));
+      const res = await runLiveAgent({
+        incidentId: `INC-${scenario.code}-live`,
+        service: "payments-api",
+        autonomy,
+        adapter,
+        evidence,
+      });
+      setLiveAgentRun(res);
+      pushAudit(
+        "agent.run_completed",
+        `Live Phase 7 agent run ${res.runId} (${res.adapter.adapter}) -> ${res.outcome} (${res.trajectory.length} steps, ${res.promptInjections.length} prompt injections flagged).`,
+        "measured",
+      );
+      setToast(
+        `Agent run ${res.runId} finished: ${res.outcome} via ${res.adapter.adapter}`,
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Agent run failed";
+      setToast(`Agent run error: ${msg}`);
+    } finally {
+      setRunningAgent(false);
     }
   }
 
@@ -199,39 +281,69 @@ export function OperatorDashboard() {
     );
   }
 
-  async function handleChangeSloTarget(target: number) {
-    setSloTarget(target);
+  async function handleChangeServiceSlo(serviceId: string, target: number) {
+    const version = scenarioVersion.current;
+    setSavingService(serviceId);
+    if (serviceId === "gateway-edge") {
+      setSloTarget(target);
+    }
     setServicesOverride((prev) => ({
       ...prev,
-      "gateway-edge": { ...(prev["gateway-edge"] ?? {}), objective: target },
+      [serviceId]: { ...(prev[serviceId] ?? {}), objective: target },
     }));
-    if (health.alive) {
-      try {
-        await updateServiceSlo("gateway-edge", target);
-        pushAudit(
-          "slo.objective_updated",
-          `Persisted gateway-edge SLO override to ${(target * 100).toFixed(1)}% via PATCH /slo/gateway-edge; burn rates recomputed without re-ingesting.`,
-          "measured",
-        );
-        setToast(
-          `Updated live gateway-edge SLO to ${(target * 100).toFixed(1)}%`,
-        );
-        return;
-      } catch {
-        // Fall back to client recomputation note.
+    try {
+      await updateServiceSlo(serviceId, target);
+      if (serviceId === "gateway-edge" && activeStream) {
+        try {
+          const evaluated = await evaluateSloStream(activeStream, serviceId);
+          if (version === scenarioVersion.current) setLiveEval(evaluated);
+        } catch {
+          // Live stream evaluation optional.
+        }
       }
+      pushAudit(
+        "slo.objective_updated",
+        `Persisted ${serviceId} SLO override to ${(target * 100).toFixed(1)}% via PATCH /slo/${serviceId}; burn rates recomputed live without re-ingesting.`,
+        "measured",
+      );
+      setToast(
+        `Saved SLO target: ${serviceId} SLO = ${(target * 100).toFixed(1)}%`,
+      );
+    } catch {
+      pushAudit(
+        "slo.objective_recomputed",
+        `Recomputed ${serviceId} burn ladder and budget for ${(target * 100).toFixed(1)}% target locally.`,
+        "simulated",
+      );
+      setToast(
+        `Recomputed ${serviceId} SLO = ${(target * 100).toFixed(1)}% (offline fallback)`,
+      );
+    } finally {
+      setSavingService(null);
     }
-    pushAudit(
-      "slo.objective_recomputed",
-      `Recomputed SLI burn ladder and remaining budget for ${(target * 100).toFixed(1)}% target without re-ingesting.`,
-      "simulated",
-    );
+  }
+
+  async function handleChangeSloTarget(target: number) {
+    await handleChangeServiceSlo("gateway-edge", target);
   }
 
   async function handleLoadSampleFixture() {
+    if (!fixturePath) return;
+    const version = scenarioVersion.current;
+    setLiveEval(null);
     setLoadingFixture(true);
     try {
-      const res = await loadFixturePath("simulated/scenario-A.compact.json");
+      const res = await loadFixturePath(fixturePath);
+      if (version !== scenarioVersion.current) return;
+      setActiveStream(res.stream);
+      try {
+        const evaluated = await evaluateSloStream(res.stream, "gateway-edge");
+        if (version !== scenarioVersion.current) return;
+        setLiveEval(evaluated);
+      } catch {
+        // Live evaluation optional.
+      }
+      if (version !== scenarioVersion.current) return;
       pushAudit(
         "fixture.loaded",
         `Imported live fixture stream ${res.stream} via POST /fixtures/load.`,
@@ -239,6 +351,7 @@ export function OperatorDashboard() {
       );
       try {
         const history = await getAuditHistory(res.stream);
+        if (version !== scenarioVersion.current) return;
         if (history.length > 0) {
           setAuditLog((prev) => [
             ...history.map((h, i) => {
@@ -260,12 +373,12 @@ export function OperatorDashboard() {
       } catch {
         // History fetch optional.
       }
-      setToast(`Loaded live fixture stream: ${res.stream}`);
+      if (version === scenarioVersion.current) setToast(`Loaded live fixture stream: ${res.stream}`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Backend unavailable";
-      setToast(`Fixture load failed (${msg})`);
+      if (version === scenarioVersion.current) setToast(`Fixture load failed (${msg})`);
     } finally {
-      setLoadingFixture(false);
+      if (version === scenarioVersion.current) setLoadingFixture(false);
     }
   }
 
@@ -336,11 +449,26 @@ export function OperatorDashboard() {
     router.replace("/login");
   }
 
-  const effectiveServices: ServiceRecord[] = scenario.services.map((svc) => ({
-    ...svc,
-    ...(servicesOverride[svc.id] ?? {}),
-    ...(svc.id === "gateway-edge" ? { objective: sloTarget } : {}),
-  }));
+  const effectiveServices: ServiceRecord[] = scenario.services.map((svc) => {
+    const merged = {
+      ...svc,
+      ...(servicesOverride[svc.id] ?? {}),
+      ...(svc.id === "gateway-edge" ? { objective: sloTarget } : {}),
+    };
+    const errorBudget = Math.max(1e-6, 1 - merged.objective);
+    const dynamicBurn5m = Number((merged.errorRate / errorBudget).toFixed(2));
+    const dynamicBurn1h = Number((dynamicBurn5m * (5 / 60)).toFixed(2));
+    const dynamicBudget = computeBudgetRemainingPct(
+      merged.errorRate,
+      merged.objective,
+    );
+    return {
+      ...merged,
+      burnRate5m: dynamicBurn5m,
+      burnRate1h: dynamicBurn1h,
+      budgetRemainingPct: dynamicBudget,
+    };
+  });
 
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-100">
@@ -358,6 +486,7 @@ export function OperatorDashboard() {
         onScenarioChange={handleScenarioChange}
         onRefreshBackend={() => void refreshBackend()}
         onLoadSampleFixture={() => void handleLoadSampleFixture()}
+        fixturePath={fixturePath}
         loadingFixture={loadingFixture}
         operatorEmail={operatorEmail}
         onSignOut={handleSignOut}
@@ -394,7 +523,10 @@ export function OperatorDashboard() {
           services={effectiveServices}
           sloTarget={sloTarget}
           backendLive={health.alive}
+          savingService={savingService}
+          liveEval={liveEval}
           onChangeSloTarget={(t) => void handleChangeSloTarget(t)}
+          onChangeServiceSlo={(id, t) => void handleChangeServiceSlo(id, t)}
         />
 
         {/* D2: Attribution, Evidence Links & Blast Radius */}
@@ -424,6 +556,10 @@ export function OperatorDashboard() {
           scenario={scenario}
           auditLog={auditLog}
           killSwitchActive={killSwitchActive}
+          backendLive={health.alive}
+          liveAgentRun={liveAgentRun}
+          runningAgent={runningAgent}
+          onRunLiveAgent={(adapter) => void handleRunLiveAgent(adapter)}
         />
       </main>
     </div>

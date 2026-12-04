@@ -11,7 +11,18 @@ export interface BackendServiceRow {
 export interface BackendSloRow {
   service: string;
   objective: number;
-  scope?: string;
+  scope: "edge-path" | "internal";
+  windowDays: number;
+  measurementPoint: string;
+}
+
+export interface LiveSloEvaluation {
+  stream: string;
+  service: string;
+  objective: number;
+  status: string;
+  assumptions: string[];
+  requestPath: { burnRate: number | null } | null;
 }
 
 export interface BackendHistoryEvent {
@@ -114,6 +125,15 @@ export async function loadFixturePath(
   });
 }
 
+export async function evaluateSloStream(
+  stream: string,
+  service = "gateway-edge",
+): Promise<LiveSloEvaluation> {
+  return fetchJson<LiveSloEvaluation>(
+    `/slo/evaluate?stream=${encodeURIComponent(stream)}&service=${encodeURIComponent(service)}`,
+  );
+}
+
 export async function exportSloYaml(
   service: string,
   format: "openslo" | "prometheus",
@@ -134,4 +154,92 @@ export async function getAuditHistory(
   return fetchJson<BackendHistoryEvent[]>(
     `/history/${encodeURIComponent(entityId)}`,
   );
+}
+
+export interface LiveAgentStatus {
+  configuredAdapter: "rules" | "llm" | "fault";
+  adapterStatus: {
+    adapter: string;
+    model?: string;
+    circuitState?: "CLOSED" | "OPEN" | "HALF_OPEN";
+    fallbackActive?: boolean;
+    consecutiveFailures?: number;
+    lastError?: string | null;
+  };
+  killSwitch: {
+    active: boolean;
+    updatedAt: string | null;
+    actor: string | null;
+    reason: string | null;
+    version: number;
+  };
+}
+
+export interface LiveAgentRunResponse {
+  runId: string;
+  incidentId: string;
+  service: string;
+  adapter: LiveAgentStatus["adapterStatus"];
+  outcome: "COMPLETED" | "NEEDS_REVIEW" | "ESCALATED" | "HALTED_KILL_SWITCH";
+  effectiveAutonomy: "L0" | "L1" | "L2" | "L3";
+  haltReason: string | null;
+  promptInjections: {
+    evidenceId: string;
+    source: string;
+    pattern: string;
+    excerpt: string;
+  }[];
+  reusedCorrectionIds: string[];
+  trajectory: {
+    step: number;
+    phase: "Observe" | "Plan" | "Act" | "Reflect";
+    timestamp: string;
+    inputDigest: string;
+    reasoningSummary: string;
+    tool: string;
+    args: Record<string, unknown>;
+    result: string;
+    guardrailDecisions: {
+      layer: "Input" | "Tool" | "Output" | "Policy" | "Budget";
+      rule: string;
+      verdict: "ALLOW" | "FLAGGED" | "BLOCKED";
+      reason: string;
+    }[];
+    durationMs: number;
+    tokens: number;
+    blocked: boolean;
+  }[];
+}
+
+export async function getAgentStatus(): Promise<LiveAgentStatus> {
+  return fetchJson<LiveAgentStatus>("/agent/status");
+}
+
+export async function setBackendKillSwitch(
+  active: boolean,
+  actor: string,
+  reason: string,
+): Promise<LiveAgentStatus["killSwitch"]> {
+  return fetchJson<LiveAgentStatus["killSwitch"]>("/agent/kill-switch", {
+    method: "POST",
+    body: JSON.stringify({ active, actor, reason }),
+  });
+}
+
+export async function runLiveAgent(payload: {
+  incidentId: string;
+  service: string;
+  autonomy: "L0" | "L1" | "L2" | "L3";
+  adapter: "llm" | "rules" | "fault";
+  evidence: {
+    id: string;
+    source: string;
+    timestamp: string;
+    attributes: Record<string, unknown>;
+  }[];
+}): Promise<LiveAgentRunResponse> {
+  return fetchJson<LiveAgentRunResponse>("/agent/run", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
 }

@@ -1,5 +1,6 @@
 # Phase 5: recovery ladder (least to most invasive) and the safety chain.
-levels: [retry, refresh, circuit-break, fall-back, roll-back, quarantine, escalate]
+levels:
+  [retry, refresh, circuit-break, fall-back, roll-back, quarantine, escalate]
 # Guard 1: a human change to the target this recent is never reverted automatically.
 humanRecencyMinutes: 30
 # Guard 2: emergency fixes and changes linked to a change record need a human.

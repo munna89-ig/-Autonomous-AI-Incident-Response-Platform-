@@ -33,15 +33,56 @@ export function adapterConfig() {
   const fixtureDirectory = process.env.FIXTURE_DIRECTORY ?? v.fixtureDirectory;
   if (typeof fixtureDirectory !== 'string' || !fixtureDirectory.trim())
     throw new Error('Missing fixtureDirectory');
+  const reasoning = process.env.REASONING_ADAPTER ?? v.reasoning ?? 'rules';
+  if (!['rules', 'llm', 'fault'].includes(reasoning))
+    throw new Error('Expected rules, llm or fault reasoning adapter');
   return {
     fixtureDirectory,
     telemetry: telemetry as 'fixture' | 'live',
     persistence: v.persistence,
     notifications: v.notifications,
-    reasoning: process.env.REASONING_ADAPTER ?? v.reasoning,
+    reasoning: reasoning as 'rules' | 'llm' | 'fault',
     changeEvents: (process.env.CHANGE_EVENTS_ADAPTER ?? v.changeEvents) as
       'fixture' | 'git',
     remediation: v.remediation,
+  };
+}
+
+export function agentConfig() {
+  const v = document(
+    process.env.ADAPTER_CONFIG_PATH ?? 'config/adapters.config.yaml',
+  );
+  const a = v.agent ?? {};
+  const b = a.budget ?? {};
+  const num = (x: unknown, d: number) =>
+    typeof x === 'number' && Number.isFinite(x) && x > 0 ? x : d;
+  return {
+    reasoning: adapterConfig().reasoning,
+    faultFixture:
+      process.env.AGENT_FAULT_FIXTURE ??
+      (typeof a.faultFixture === 'string'
+        ? a.faultFixture
+        : 'fixtures/agentic/llm-faults.json'),
+    llmModel:
+      process.env.GEMINI_MODEL ??
+      (typeof a.llmModel === 'string' ? a.llmModel : 'gemini-flash-lite-latest'),
+    llmApiKey: process.env.GEMINI_API_KEY?.trim() || undefined,
+    llmTimeoutMs: num(a.llmTimeoutMs, 4000),
+    llmBreakerFailures: num(a.llmBreakerFailures, 2),
+    llmBreakerCooldownMs: num(a.llmBreakerCooldownMs, 30_000),
+    llmMaxConcurrent: num(a.llmMaxConcurrent, 2),
+    llmRetryBudget:
+      typeof a.llmRetryBudget === 'number' && a.llmRetryBudget >= 0
+        ? a.llmRetryBudget
+        : 1,
+    budget: {
+      maxSteps: num(b.maxSteps, 10),
+      maxToolCalls: num(b.maxToolCalls, 8),
+      maxTokens: num(b.maxTokens, 12_000),
+      maxWallClockMs: num(b.maxWallClockMs, 30_000),
+      maxActionsPerHour: num(b.maxActionsPerHour, 5),
+      maxRepeatedPlans: num(b.maxRepeatedPlans, 3),
+    },
   };
 }
 

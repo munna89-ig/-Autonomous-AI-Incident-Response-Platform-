@@ -6,26 +6,72 @@ import {
   ChevronLeft,
   ChevronRight,
   History,
+  Play,
   ShieldCheck,
 } from "lucide-react";
-import type { AuditEventItem, ScenarioDataset } from "@/lib/types";
+import type { LiveAgentRunResponse } from "@/lib/api";
+import type {
+  AgentTrajectoryStep,
+  AuditEventItem,
+  ScenarioDataset,
+} from "@/lib/types";
 import { EvidenceBadge } from "./EvidenceBadge";
 
-const GUARDRAIL_LAYERS = ["Input", "Tool", "Output", "Policy", "Budget"] as const;
+const GUARDRAIL_LAYERS = [
+  "Input",
+  "Tool",
+  "Output",
+  "Policy",
+  "Budget",
+] as const;
 
 interface TrajectoryAuditPanelProps {
   scenario: ScenarioDataset;
   auditLog: AuditEventItem[];
   killSwitchActive: boolean;
+  backendLive: boolean;
+  liveAgentRun: LiveAgentRunResponse | null;
+  runningAgent: boolean;
+  onRunLiveAgent: (adapter: "llm" | "rules" | "fault") => void;
+}
+
+function mapLiveSteps(run: LiveAgentRunResponse): AgentTrajectoryStep[] {
+  return run.trajectory.map((s) => {
+    const blocked = s.guardrailDecisions.find((d) => d.verdict === "BLOCKED");
+    const flagged = s.guardrailDecisions.find((d) => d.verdict === "FLAGGED");
+    const primary = blocked ?? flagged ?? s.guardrailDecisions[0];
+    return {
+      step: s.step,
+      phase: s.phase,
+      timestampBst: s.timestamp,
+      inputDigest: s.inputDigest,
+      reasoningSummary: s.reasoningSummary,
+      tool: s.tool,
+      args: JSON.stringify(s.args),
+      result: s.result,
+      guardrailLayer: primary?.layer ?? "Policy",
+      guardrailVerdict: primary?.verdict ?? "ALLOW",
+      durationMs: s.durationMs,
+      tokens: s.tokens,
+    };
+  });
 }
 
 export function TrajectoryAuditPanel({
   scenario,
   auditLog,
   killSwitchActive,
+  backendLive,
+  liveAgentRun,
+  runningAgent,
+  onRunLiveAgent,
 }: TrajectoryAuditPanelProps) {
   const [stepIdx, setStepIdx] = useState(0);
-  const steps = scenario.trajectory;
+  const [selectedAdapter, setSelectedAdapter] = useState<
+    "llm" | "rules" | "fault"
+  >("llm");
+
+  const steps = liveAgentRun ? mapLiveSteps(liveAgentRun) : scenario.trajectory;
   const safeIdx = Math.min(stepIdx, Math.max(0, steps.length - 1));
   const current = steps[safeIdx];
 
@@ -37,11 +83,35 @@ export function TrajectoryAuditPanel({
           <div className="flex items-center gap-2">
             <Bot className="h-4 w-4 text-violet-400" />
             <h2 className="text-sm font-semibold text-zinc-100">
-              Bounded Agent Trajectory Replay &amp; 5 Guardrail Layers
+              Phase 7 • Bounded Agent Trajectory &amp; 5 Guardrail Layers
             </h2>
-            <EvidenceBadge tag="simulated" />
+            <EvidenceBadge tag={liveAgentRun ? "measured" : "simulated"} />
           </div>
-          <div className="flex items-center gap-1.5 font-mono text-xs">
+          <div className="flex flex-wrap items-center gap-1.5 font-mono text-xs">
+            <select
+              aria-label="Reasoning adapter"
+              value={selectedAdapter}
+              onChange={(e) =>
+                setSelectedAdapter(e.target.value as "llm" | "rules" | "fault")
+              }
+              className="rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-[11px] text-zinc-200 focus:outline-none"
+            >
+              <option value="llm">Gemini LLM (Circuit Breaker)</option>
+              <option value="rules">Deterministic Rules</option>
+              <option value="fault">Fault Adapter (Scenario R)</option>
+            </select>
+            <button
+              type="button"
+              disabled={!backendLive || runningAgent}
+              onClick={() => {
+                setStepIdx(0);
+                onRunLiveAgent(selectedAdapter);
+              }}
+              className="inline-flex items-center gap-1 rounded border border-violet-500/50 bg-violet-500/20 px-2.5 py-1 text-[11px] font-semibold text-violet-200 hover:bg-violet-500/30 disabled:opacity-40 disabled:cursor-not-allowed transition"
+            >
+              <Play className="h-3 w-3" />
+              {runningAgent ? "Running..." : "Run Agent"}
+            </button>
             <button
               type="button"
               disabled={safeIdx <= 0}
@@ -51,13 +121,15 @@ export function TrajectoryAuditPanel({
             >
               <ChevronLeft className="h-3.5 w-3.5" />
             </button>
-            <span className="px-2 text-zinc-300">
-              Step {safeIdx + 1} / {steps.length}
+            <span className="px-1.5 text-zinc-300">
+              {safeIdx + 1}/{steps.length}
             </span>
             <button
               type="button"
               disabled={safeIdx >= steps.length - 1}
-              onClick={() => setStepIdx((i) => Math.min(steps.length - 1, i + 1))}
+              onClick={() =>
+                setStepIdx((i) => Math.min(steps.length - 1, i + 1))
+              }
               className="rounded border border-zinc-800 bg-zinc-950 p-1 text-zinc-300 hover:bg-zinc-800 disabled:opacity-35"
               aria-label="Next trajectory step"
             >
@@ -65,6 +137,26 @@ export function TrajectoryAuditPanel({
             </button>
           </div>
         </div>
+
+        {/* Live Adapter & Circuit Breaker Status Strip */}
+        {liveAgentRun && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-violet-500/30 bg-violet-950/20 px-3 py-1.5 font-mono text-[11px] text-violet-200">
+            <span>
+              run={liveAgentRun.runId} • adapter=
+              <strong>{liveAgentRun.adapter.adapter}</strong>
+              {liveAgentRun.adapter.model
+                ? ` (${liveAgentRun.adapter.model})`
+                : ""}{" "}
+              • breaker={liveAgentRun.adapter.circuitState ?? "CLOSED"} •
+              outcome=<strong>{liveAgentRun.outcome}</strong>
+            </span>
+            {liveAgentRun.adapter.lastError && (
+              <span className="text-amber-300">
+                {liveAgentRun.adapter.lastError}
+              </span>
+            )}
+          </div>
+        )}
 
         {/* 5 Guardrail Layer Pills */}
         <div className="flex flex-wrap items-center gap-1.5">
@@ -123,7 +215,8 @@ export function TrajectoryAuditPanel({
                 • Tool: <strong className="text-sky-300">{current.tool}</strong>
               </span>
               <span>
-                {current.durationMs}ms • {current.tokens} tok • {current.inputDigest}
+                {current.durationMs}ms • {current.tokens} tok •{" "}
+                {current.inputDigest}
               </span>
             </div>
             <p className="font-sans text-xs text-zinc-200">
