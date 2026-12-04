@@ -92,7 +92,37 @@ export class AgentController {
       throw new BadRequestException('Evidence batch exceeds maximum of 100 items');
     }
     const evidence: Evidence[] = Array.isArray(body.evidence)
-      ? (body.evidence as Evidence[])
+      ? body.evidence
+          .filter((item): item is Record<string, unknown> =>
+            Boolean(item && typeof item === 'object' && !Array.isArray(item)),
+          )
+          .map((item, idx) => {
+            const rawAttrs =
+              item.attributes &&
+              typeof item.attributes === 'object' &&
+              !Array.isArray(item.attributes)
+                ? { ...(item.attributes as Evidence['attributes']) }
+                : {};
+            if (typeof item.summary === 'string' && rawAttrs.summary === undefined) {
+              rawAttrs.summary = item.summary;
+            }
+            if (typeof item.kind === 'string' && rawAttrs.kind === undefined) {
+              rawAttrs.kind = item.kind;
+            }
+            return {
+              id:
+                typeof item.id === 'string' && item.id.trim()
+                  ? item.id.trim()
+                  : `ev:${idx + 1}`,
+              source: typeof item.source === 'string' ? item.source : 'api',
+              timestamp:
+                typeof item.timestamp === 'string'
+                  ? item.timestamp
+                  : this.clock.now().toISOString(),
+              attributes: rawAttrs,
+              ...(typeof item.link === 'string' ? { link: item.link } : {}),
+            };
+          })
       : [];
 
     const cfg = agentConfig();
@@ -117,9 +147,12 @@ export class AgentController {
             ? body.expectedObject
             : undefined,
         idempotencyKey:
-          typeof body.idempotencyKey === 'string'
-            ? body.idempotencyKey
-            : undefined,
+          typeof headers['idempotency-key'] === 'string' &&
+          headers['idempotency-key'].trim()
+            ? headers['idempotency-key'].trim()
+            : typeof body.idempotencyKey === 'string'
+              ? body.idempotencyKey
+              : undefined,
       },
     );
     const endMs = Date.now();

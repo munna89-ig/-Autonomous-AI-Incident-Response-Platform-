@@ -24,7 +24,7 @@ function detectTarget(input: ReasoningTurnInput): {
   }
 
   for (const ev of input.sanitizedEvidence) {
-    const attrs = ev.attributes;
+    const attrs = ev.attributes ?? {};
     const obj =
       typeof attrs.controlPlaneObject === 'string'
         ? attrs.controlPlaneObject

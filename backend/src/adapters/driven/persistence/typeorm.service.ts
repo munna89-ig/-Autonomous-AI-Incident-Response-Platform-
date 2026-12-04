@@ -36,6 +36,11 @@ export function database(url = process.env.DATABASE_URL) {
     migrationsTableName: 'cha_bagan_typeorm_migrations',
     synchronize: false,
     installExtensions: false,
-    extra: { connectionTimeoutMillis: 10000 },
+    extra: {
+      max: Math.min(Math.max(Number(process.env.DATABASE_POOL_MAX) || 20, 2), 100),
+      idleTimeoutMillis: 30_000,
+      connectionTimeoutMillis: 10_000,
+      statement_timeout: 15_000,
+    },
   });
 }

@@ -31,14 +31,22 @@ export class MetaController {
 
     try {
       const hb = (await this.db.query(
-        'SELECT EXTRACT(EPOCH FROM (now() - max(updated_at))) * 1000 AS age_ms FROM cha_bagan_ops.worker_heartbeat',
+        'SELECT EXTRACT(EPOCH FROM (now() - max(last_seen))) * 1000 AS age_ms FROM cha_bagan_ops.worker_heartbeat',
       )) as { age_ms: string | number | null }[];
       const age = hb[0]?.age_ms;
       if (age !== null && age !== undefined) {
         workerHeartbeatAgeMs = Math.max(0, Math.round(Number(age)));
       }
       const q = (await this.db.query(
-        'SELECT count(*)::int AS depth, COALESCE(EXTRACT(EPOCH FROM (now() - min(created_at))) * 1000, 0) AS oldest_ms FROM cha_bagan_ops.outbox WHERE delivered_at IS NULL',
+        `SELECT count(*)::int AS depth,
+                COALESCE(EXTRACT(EPOCH FROM (now() - min(e.recorded_at))) * 1000, 0) AS oldest_ms
+         FROM cha_bagan_ops.outbox o
+         LEFT JOIN LATERAL (
+           SELECT max(recorded_at) AS recorded_at
+           FROM cha_bagan_ops.events
+           WHERE stream = o.stream
+         ) e ON true
+         WHERE o.delivered_at IS NULL`,
       )) as { depth: number; oldest_ms: string | number }[];
       queueDepth = Number(q[0]?.depth ?? 0);
       oldestQueueAgeMs = Math.max(0, Math.round(Number(q[0]?.oldest_ms ?? 0)));

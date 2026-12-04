@@ -187,7 +187,15 @@ export type CommandName =
   | 'closure'
   | 'autonomy'
   | 'resume'
-  | 'reopen';
+  | 'reopen'
+  | 'severity';
+
+const SEVERITY_LEVELS = [
+  'SEV-1',
+  'SEV-2',
+  'SEV-3',
+  'UNATTRIBUTED',
+] as const;
 
 interface Spec {
   roles: readonly OperatorRole[];
@@ -273,6 +281,24 @@ export const SPECS: Record<CommandName, Spec> = {
     fields: {
       level: { type: 'string', required: true, oneOf: AUTONOMY_LEVELS },
       note: { type: 'string' },
+    },
+  },
+  severity: {
+    roles: DECIDERS,
+    states: [
+      'DETECTED',
+      'ATTRIBUTING',
+      'ATTRIBUTED',
+      'NEEDS_REVIEW',
+      'PLANNING',
+      'AWAITING_APPROVAL',
+      'EXECUTING',
+      'VERIFYING',
+      'ESCALATED',
+    ],
+    fields: {
+      severity: { type: 'string', required: true, oneOf: SEVERITY_LEVELS },
+      reason: { type: 'string', required: true },
     },
   },
 };
@@ -602,6 +628,31 @@ export function handleCommand(
       });
       break;
     }
+    case 'severity': {
+      const nextSeverity = text(v.body.severity);
+      const reason = text(v.body.reason).slice(0, 500);
+      events.push(
+        ev.severityChanged({
+          from: view.severity,
+          to: nextSeverity,
+          reason,
+          actor: v.actor.name,
+          role: v.actor.role,
+          at: ctx.now.toISOString(),
+        }),
+      );
+      messages.push({
+        type: 'severity.changed',
+        payload: {
+          incidentId: id,
+          from: view.severity,
+          to: nextSeverity,
+          reason,
+          by: v.actor.name,
+        },
+      });
+      break;
+    }
   }
   const result: Fields = {
     incidentId: id,
@@ -610,6 +661,12 @@ export function handleCommand(
     previousStatus: view.status,
     actor: v.actor.name,
     role: v.actor.role,
+    ...(command === 'severity'
+      ? {
+          severity: text(v.body.severity),
+          previousSeverity: view.severity,
+        }
+      : {}),
     ...(command === 'closure'
       ? { errorBudgetConsumed: (view.verification?.budget ?? null) as Json }
       : {}),

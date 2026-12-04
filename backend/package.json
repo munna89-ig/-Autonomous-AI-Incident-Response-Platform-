@@ -14,6 +14,7 @@
     "sample:generate": "node scripts/generate-sample.mjs",
     "sample:scenarios": "vitest run test/samples",
     "demo": "node scripts/judge-demo.mjs",
+    "load-test": "node scripts/load-test.mjs",
     "verify:runtime": "node scripts/verify-runtime.mjs",
     "verify:restart": "node scripts/verify-restart.mjs",
     "build": "nest build",

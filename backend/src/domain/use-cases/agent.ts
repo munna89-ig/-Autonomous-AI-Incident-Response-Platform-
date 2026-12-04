@@ -588,21 +588,32 @@ export async function runAgentAndPersist(
     guardrailBlocks,
   };
 
-  const calHistory = await deps.store.read(CALIBRATION_STREAM);
-  await deps.store.append({
-    stream: CALIBRATION_STREAM,
-    expectedVersion: calHistory.length,
-    key: `calibration-${runId}`,
-    fingerprint: fnv1a(JSON.stringify(sample)),
-    events: [
-      {
-        type: 'learning.calibration_sample',
-        payload: asJson(sample) as Fields,
-      },
-    ],
-    messages: [],
-    result: asJson(sample) as Fields,
-  });
+  const calKey = `calibration-${runId}`;
+  const calFingerprint = fnv1a(`calibration:${runId}`);
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const calHistory = await deps.store.read(CALIBRATION_STREAM);
+    try {
+      await deps.store.append({
+        stream: CALIBRATION_STREAM,
+        expectedVersion: calHistory.length,
+        key: calKey,
+        fingerprint: calFingerprint,
+        events: [
+          {
+            type: 'learning.calibration_sample',
+            payload: asJson(sample) as Fields,
+          },
+        ],
+        messages: [],
+        result: asJson(sample) as Fields,
+      });
+      break;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg.includes('Stream version conflict') && attempt < 7) continue;
+      throw err;
+    }
+  }
 
   return result;
 }

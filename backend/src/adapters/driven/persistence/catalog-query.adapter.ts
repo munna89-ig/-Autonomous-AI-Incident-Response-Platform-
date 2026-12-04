@@ -1,6 +1,9 @@
 import type { DataSource } from 'typeorm';
 import type { CatalogQuery } from '../../../domain/ports/driven/catalog-query.port.js';
-import type { Fields } from '../../../domain/entities/audit-event.entity.js';
+import type {
+  Fields,
+  RecordedEvent,
+} from '../../../domain/entities/audit-event.entity.js';
 export class PostgresCatalog implements CatalogQuery {
   constructor(private readonly db: DataSource) {}
   services(): ReturnType<CatalogQuery['services']> {
@@ -20,6 +23,31 @@ export class PostgresCatalog implements CatalogQuery {
        GROUP BY stream ORDER BY min(recorded_at) DESC LIMIT $1`,
       [limit],
     );
+  }
+  async eventsForStreams(
+    streams: readonly string[],
+  ): Promise<Map<string, RecordedEvent[]>> {
+    const grouped = new Map<string, RecordedEvent[]>();
+    if (!streams.length) return grouped;
+    const rows = (await this.db.query(
+      `SELECT stream, version, type, payload, recorded_at AS "recordedAt"
+       FROM cha_bagan_ops.events
+       WHERE stream = ANY($1::text[])
+       ORDER BY stream, version ASC`,
+      [streams],
+    )) as (RecordedEvent & { stream: string })[];
+    for (const row of rows) {
+      const event: RecordedEvent = {
+        version: row.version,
+        type: row.type,
+        payload: row.payload,
+        recordedAt: row.recordedAt,
+      };
+      const list = grouped.get(row.stream);
+      if (list) list.push(event);
+      else grouped.set(row.stream, [event]);
+    }
+    return grouped;
   }
   async setTarget(service: string, target: number) {
     const [, count] = await this.db.query(

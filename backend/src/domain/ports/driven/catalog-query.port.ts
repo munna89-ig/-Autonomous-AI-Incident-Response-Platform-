@@ -1,4 +1,7 @@
-import type { Fields } from '../../entities/audit-event.entity.js';
+import type {
+  Fields,
+  RecordedEvent,
+} from '../../entities/audit-event.entity.js';
 export interface CatalogQuery {
   services(): Promise<
     {
@@ -15,6 +18,10 @@ export interface CatalogQuery {
   incidents(
     limit: number,
   ): Promise<{ stream: string; version: number; opened_at: string }[]>;
+  /** Batch-read all events for a list of streams in one query (avoids N+1 under load). */
+  eventsForStreams?(
+    streams: readonly string[],
+  ): Promise<Map<string, RecordedEvent[]>>;
   setTarget(service: string, target: number): Promise<boolean>;
   observations(
     stream: string | undefined,

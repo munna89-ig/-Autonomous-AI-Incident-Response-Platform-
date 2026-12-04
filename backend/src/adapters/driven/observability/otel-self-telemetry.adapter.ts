@@ -20,6 +20,8 @@ const hex = (bytes: number) => randomBytes(bytes).toString('hex');
 export class OtelSelfTelemetryAdapter implements SelfObservabilityPort {
   private readonly core: MetaObservabilityCore;
   private readonly otlpEndpoint: string | null;
+  private inFlightExports = 0;
+  private readonly maxInFlightExports = 8;
 
   constructor(otlpEndpoint?: string) {
     this.core = new MetaObservabilityCore(Date.now());
@@ -102,9 +104,11 @@ export class OtelSelfTelemetryAdapter implements SelfObservabilityPort {
     return this.core.formatPrometheus(input);
   }
 
-  /** Non-blocking OTLP/HTTP trace export (never blocks or throws if Collector is down). */
+  /** Non-blocking OTLP/HTTP trace export (bounded concurrency; never amplifies load). */
   private exportOtlpSpan(span: PlatformSpan) {
-    if (!this.otlpEndpoint) return;
+    if (!this.otlpEndpoint || this.inFlightExports >= this.maxInFlightExports)
+      return;
+    this.inFlightExports += 1;
     const startNano = `${BigInt(Date.parse(span.startedAt)) * 1_000_000n}`;
     const endNano = `${BigInt(Date.parse(span.endedAt)) * 1_000_000n}`;
     const body = {
@@ -146,11 +150,16 @@ export class OtelSelfTelemetryAdapter implements SelfObservabilityPort {
       body: JSON.stringify(body),
     })
       .catch(() => undefined)
-      .finally(() => clearTimeout(timer));
+      .finally(() => {
+        clearTimeout(timer);
+        this.inFlightExports = Math.max(0, this.inFlightExports - 1);
+      });
   }
 
   private exportOtlpLog(log: PlatformLogRecord) {
-    if (!this.otlpEndpoint) return;
+    if (!this.otlpEndpoint || this.inFlightExports >= this.maxInFlightExports)
+      return;
+    this.inFlightExports += 1;
     const timeNano = `${BigInt(Date.parse(log.timestamp)) * 1_000_000n}`;
     const body = {
       resourceLogs: [
@@ -187,6 +196,9 @@ export class OtelSelfTelemetryAdapter implements SelfObservabilityPort {
       body: JSON.stringify(body),
     })
       .catch(() => undefined)
-      .finally(() => clearTimeout(timer));
+      .finally(() => {
+        clearTimeout(timer);
+        this.inFlightExports = Math.max(0, this.inFlightExports - 1);
+      });
   }
 }

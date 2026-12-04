@@ -191,6 +191,17 @@ export const ev = {
     type: 'incident.escalated',
     payload: { reason, evidence, ...(guard ? { guard } : {}) },
   }),
+  severityChanged: (p: {
+    from: string;
+    to: string;
+    reason: string;
+    actor: string;
+    role: string;
+    at: string;
+  }): DomainEvent => ({
+    type: 'severity.changed',
+    payload: asJson(p) as Fields,
+  }),
   dispatched: (action: RecoveryAction): DomainEvent => ({
     type: 'action.dispatched',
     payload: {
@@ -234,6 +245,8 @@ function summary(e: DomainEvent): string {
       return `${text(p.actor)} (${text(p.role)}) ${text(p.kind)}: ${text(p.value)}`;
     case 'incident.escalated':
       return `escalated: ${text(p.reason)}`;
+    case 'severity.changed':
+      return `severity_changed: ${text(p.from)} -> ${text(p.to)} by ${text(p.actor)} (${text(p.role)}): ${text(p.reason)}`;
     case 'action.dispatched':
       return `dispatched step ${text(p.step)} (${text(p.mechanism)}) key ${text(p.idempotencyKey)}`;
     case 'recovery.verified':
@@ -394,6 +407,9 @@ export function project(
               ? e.recordedAt.toISOString()
               : text(e.recordedAt),
         });
+        break;
+      case 'severity.changed':
+        v.severity = text(p.to);
         break;
       case 'action.dispatched':
         v.dispatched.push(text(p.idempotencyKey));

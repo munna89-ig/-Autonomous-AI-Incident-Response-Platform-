@@ -232,6 +232,17 @@ export function severity(
     reasons.push(`${hidden.join(', ')} failing inside a healthy aggregate`);
     return sev('SEV-2');
   }
+  if (
+    slo.canaryHealth &&
+    slo.canaryHealth.requests > 0 &&
+    slo.canaryHealth.errorRate !== null &&
+    slo.canaryHealth.errorRate > 0
+  ) {
+    reasons.push(
+      `canary subset degraded (${(slo.canaryHealth.errorRate * 100).toFixed(1)}% error across ${slo.canaryHealth.requests} requests; stable edge burn ${burn.toFixed(2)}x)`,
+    );
+    return sev('SEV-2');
+  }
   const cause = attribution.cause;
   if (
     cause?.kind === 'pod-failure' &&

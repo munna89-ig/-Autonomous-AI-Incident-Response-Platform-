@@ -7,6 +7,7 @@ import {
   HttpException,
   Inject,
   Param,
+  Patch,
   Post,
   Query,
   Res,
@@ -29,6 +30,10 @@ import {
   type CommandName,
 } from '../../../../domain/incident/commands.js';
 import {
+  INCIDENT_PREFIX,
+  project,
+} from '../../../../domain/incident/incident.js';
+import {
   commandIncident,
   openIncident,
   readIncident,
@@ -48,6 +53,7 @@ const COMMANDS: readonly CommandName[] = [
   'autonomy',
   'resume',
   'reopen',
+  'severity',
 ];
 
 function rethrow(err: unknown): never {
@@ -115,36 +121,119 @@ export class IncidentsController {
     return out.result;
   }
 
-  @Get() async list(@Query('limit') limit?: string) {
+  @Get() async list(
+    @Query('limit') limit?: string,
+    @Query('severity') severityFilter?: string,
+    @Query('status') statusFilter?: string,
+    @Query('service') serviceFilter?: string,
+  ) {
     const n = Math.min(Math.max(Number(limit) || 50, 1), 200);
-    const rows = await this.catalog.incidents(n);
-    const views = await Promise.all(
-      rows.map((r) =>
-        readIncident(this.store, r.stream.slice('incident/'.length)).catch(
-          () => null,
+    const hasFilter = Boolean(severityFilter || statusFilter || serviceFilter);
+    const fetchLimit = hasFilter ? Math.min(Math.max(n * 4, 100), 200) : n;
+    const rows = await this.catalog.incidents(fetchLimit);
+    if (!rows.length) return [];
+    let views;
+    if (this.catalog.eventsForStreams) {
+      const grouped = await this.catalog.eventsForStreams(
+        rows.map((r) => r.stream),
+      );
+      views = rows.map((r) => {
+        const events = grouped.get(r.stream);
+        if (!events?.length) return null;
+        try {
+          return project(r.stream.slice(INCIDENT_PREFIX.length), events) ?? null;
+        } catch {
+          return null;
+        }
+      });
+    } else {
+      views = await Promise.all(
+        rows.map((r) =>
+          readIncident(this.store, r.stream.slice(INCIDENT_PREFIX.length)).catch(
+            () => null,
+          ),
         ),
-      ),
-    );
-    return views.flatMap((v) =>
-      v
-        ? [
-            {
-              id: v.id,
-              status: v.status,
-              service: v.service,
-              severity: v.severity,
-              autonomy: v.autonomy,
-              detectedAt: v.detectedAt,
-              decision: v.decision,
-              fixtureStream: v.fixtureStream,
-            },
-          ]
-        : [],
-    );
+      );
+    }
+    const sev = severityFilter?.trim().toUpperCase();
+    const stat = statusFilter?.trim().toUpperCase();
+    const svc = serviceFilter?.trim();
+    return views
+      .flatMap((v) => {
+        if (!v) return [];
+        if (sev && v.severity.toUpperCase() !== sev) return [];
+        if (stat && v.status.toUpperCase() !== stat) return [];
+        if (svc && v.service !== svc) return [];
+        return [
+          {
+            id: v.id,
+            status: v.status,
+            service: v.service,
+            severity: v.severity,
+            autonomy: v.autonomy,
+            detectedAt: v.detectedAt,
+            decision: v.decision,
+            fixtureStream: v.fixtureStream,
+          },
+        ];
+      })
+      .slice(0, n);
   }
 
   @Get(':id') get(@Param('id') id: string) {
     return readIncident(this.store, id).catch(rethrow);
+  }
+
+  /** Section 11: Change severity with a reason (severity_changed), or move back to review. */
+  @Patch(':id') @HttpCode(200) async patch(
+    @Param('id') id: string,
+    @Headers() headers: H,
+    @Body() body: unknown,
+  ) {
+    const obj =
+      body && typeof body === 'object' && !Array.isArray(body)
+        ? (body as Record<string, unknown>)
+        : {};
+    if (typeof obj.severity === 'string') {
+      const out = await commandIncident(
+        this.deps(),
+        'severity',
+        id,
+        request(headers, body),
+        recoveryConfig().safety,
+      ).catch(rethrow);
+      return out.result;
+    }
+    if (obj.status === 'NEEDS_REVIEW') {
+      const current = await readIncident(this.store, id).catch(rethrow);
+      const reason =
+        typeof obj.reason === 'string' && obj.reason.trim()
+          ? obj.reason.trim()
+          : 'Returned to review via PATCH /incidents/:id';
+      const cmd: CommandName =
+        current.status === 'RESOLVED' ? 'reopen' : 'plan-decision';
+      const mappedBody =
+        cmd === 'reopen'
+          ? { reason, idempotencyKey: obj.idempotencyKey }
+          : { decision: 'reject', note: reason, idempotencyKey: obj.idempotencyKey };
+      const out = await commandIncident(
+        this.deps(),
+        cmd,
+        id,
+        request(headers, mappedBody),
+        recoveryConfig().safety,
+      ).catch(rethrow);
+      return out.result;
+    }
+    throw new HttpException(
+      {
+        error: 'BAD_REQUEST',
+        message:
+          'PATCH /incidents/:id requires { severity, reason } or { status: "NEEDS_REVIEW", reason }',
+        detail: {},
+      },
+      400,
+    );
   }
 
   /** Phase 6: run the dispatched action (GitOps saga). Replays record action.replayed. */

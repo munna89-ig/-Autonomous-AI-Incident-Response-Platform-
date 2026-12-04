@@ -25,6 +25,7 @@ emit_pool() {
     echo "server 127.0.0.1:1;"
   else
     for host in $2; do echo "server $host:3000 max_fails=1 fail_timeout=3s;"; done
+    echo "keepalive 64;"
   fi
   echo "}"
 }
