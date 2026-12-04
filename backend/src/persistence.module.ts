@@ -1,4 +1,5 @@
 import { InAppNotifier } from './adapters/driven/notifications/in-app-notifier.adapter.js';
+import { gmailMailerFromEnv } from './adapters/driven/notifications/gmail-mailer.adapter.js';
 import { Inject, Module, type OnApplicationShutdown } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { TOKENS } from './domain/ports/tokens.js';
@@ -25,7 +26,8 @@ import { adapterConfig } from './config/config.loader.js';
     {
       provide: TOKENS.queue,
       inject: [DataSource],
-      useFactory: (db: DataSource) => new InAppNotifier(db),
+      useFactory: (db: DataSource) =>
+        new InAppNotifier(db, gmailMailerFromEnv()),
     },
     {
       provide: TOKENS.catalog,
