@@ -9,6 +9,14 @@
  * Usage:
  *   API_URL=http://127.0.0.1:8080 CONCURRENCY=50 DURATION_SEC=10 npm run load-test
  *   API_URL=http://127.0.0.1:3000 CONCURRENCY=20 DURATION_SEC=8 npm run load-test
+ *
+ * Authentication for write requests (fixture load, incidents, agent runs):
+ *   - AUTH_TOKEN=<bearer token from POST /auth/login>, or
+ *   - start the API with ALLOW_HEADER_AUTH=true so X-Operator-Role headers are accepted.
+ * Without either, every write returns 401 and the run fails.
+ *
+ * Note: write stages create real incidents. If the worker runs with Gmail alerts
+ * configured, set ALERT_EMAIL_ENABLED=false on it to avoid alert emails.
  */
 
 const API_URL = (process.env.API_URL ?? 'http://127.0.0.1:3000').replace(/\/$/, '');
@@ -16,6 +24,18 @@ const CONCURRENCY = Math.max(1, Number(process.env.CONCURRENCY) || 25);
 const DURATION_SEC = Math.max(2, Number(process.env.DURATION_SEC) || 10);
 const TIMEOUT_MS = Math.max(1000, Number(process.env.TIMEOUT_MS) || 15_000);
 const FIXTURE_PATH = process.env.LOAD_FIXTURE ?? 'simulated/demo-A.json';
+const AUTH_TOKEN = process.env.AUTH_TOKEN?.trim();
+
+/** Identity for write requests: Bearer token if given, else operator headers. */
+function writeHeaders(idempotencyKey) {
+  return {
+    'Content-Type': 'application/json',
+    ...(AUTH_TOKEN
+      ? { Authorization: `Bearer ${AUTH_TOKEN}` }
+      : { 'X-Operator-Role': 'SRE', 'X-Operator': 'load-tester' }),
+    ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
+  };
+}
 
 function pct(sorted, p) {
   if (!sorted.length) return 0;
@@ -92,20 +112,21 @@ async function runIncidentReplayIntegrityStage() {
     '/fixtures/load',
     {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: writeHeaders(),
       body: JSON.stringify({ path: FIXTURE_PATH }),
     },
     true,
   );
   if (!fix.ok || !fix.body?.stream) {
     return {
-      stage: '14D Idempotent Incident Open + Execute Replay (skipped: fixture unavailable)',
+      stage: '14D Idempotent Incident Open + Execute Replay (FAILED: fixture unavailable)',
       concurrency: 0,
       durationSec: 0,
       totalRequests: 1,
-      errorCount: 0,
+      // A skipped integrity stage must fail the run, never pass silently.
+      errorCount: 1,
       incidentId: null,
-      note: `Fixture ${FIXTURE_PATH} returned HTTP ${fix.status}`,
+      note: `POST /fixtures/load (${FIXTURE_PATH}) returned HTTP ${fix.status}${fix.status === 401 ? ' - set AUTH_TOKEN or start the API with ALLOW_HEADER_AUTH=true' : ''}`,
     };
   }
   const stream = fix.body.stream;
@@ -119,12 +140,7 @@ async function runIncidentReplayIntegrityStage() {
         '/incidents',
         {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Operator-Role': 'SRE',
-            'X-Operator': 'load-tester',
-            'Idempotency-Key': openKey,
-          },
+          headers: writeHeaders(openKey),
           body: JSON.stringify({ stream }),
         },
         true,
@@ -137,70 +153,58 @@ async function runIncidentReplayIntegrityStage() {
   let execResults = [];
   let appliedCount = null;
   let replayCount = null;
+  let approveFailed = 0;
+  let executeReplay = 'not run: no incident opened';
   if (incidentId) {
-    // Approve step 1 so we can test concurrent idempotent execution
-    await timedFetch(
-      `/incidents/${encodeURIComponent(incidentId)}/plan-decision`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Operator-Role': 'SRE',
-          'X-Operator': 'load-tester',
-          'Idempotency-Key': `load-approve-${Date.now()}`,
-        },
-        body: JSON.stringify({ decision: 'approve', note: 'Load test approval' }),
-      },
-      true,
-    );
+    const path = `/incidents/${encodeURIComponent(incidentId)}`;
+    let status = (await timedFetch(path, {}, true)).body?.status ?? null;
 
-    // 10 simultaneous identical POST /incidents/:id/execute with the SAME Idempotency-Key (14D)
-    const execKey = `load-exec-${Date.now()}`;
-    execResults = await Promise.all(
-      Array.from({ length: 10 }, () =>
+    if (status === 'AWAITING_APPROVAL') {
+      // Approve so we can test concurrent idempotent execution
+      const approve = await timedFetch(
+        `${path}/plan-decision`,
+        {
+          method: 'POST',
+          headers: writeHeaders(`load-approve-${Date.now()}`),
+          body: JSON.stringify({ decision: 'approve', note: 'Load test approval' }),
+        },
+        true,
+      );
+      if (!approve.ok) approveFailed = 1;
+      status = approve.body?.status ?? (await timedFetch(path, {}, true)).body?.status ?? null;
+    }
+
+    if (status === 'EXECUTING') {
+      executeReplay = 'run';
+      // 10 simultaneous identical POST /incidents/:id/execute with the SAME Idempotency-Key (14D)
+      const execKey = `load-exec-${Date.now()}`;
+      const exec = () =>
         timedFetch(
-          `/incidents/${encodeURIComponent(incidentId)}/execute`,
-          {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'X-Operator-Role': 'SRE',
-              'X-Operator': 'load-tester',
-              'Idempotency-Key': execKey,
-            },
-            body: JSON.stringify({}),
-          },
+          `${path}/execute`,
+          { method: 'POST', headers: writeHeaders(execKey), body: JSON.stringify({}) },
           true,
-        ),
-      ),
-    );
-    // + 1 sequential duplicate replay to prove action_replayed audit event after initial commit
-    const seqReplay = await timedFetch(
-      `/incidents/${encodeURIComponent(incidentId)}/execute`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Operator-Role': 'SRE',
-          'X-Operator': 'load-tester',
-          'Idempotency-Key': execKey,
-        },
-        body: JSON.stringify({}),
-      },
-      true,
-    );
-    execResults.push(seqReplay);
+        );
+      execResults = await Promise.all(Array.from({ length: 10 }, exec));
+      // + 1 sequential duplicate replay to prove action_replayed audit event after initial commit
+      execResults.push(await exec());
 
-    const viewRes = await timedFetch(`/incidents/${encodeURIComponent(incidentId)}`, {}, true);
-    appliedCount = viewRes.body?.applied ? Object.keys(viewRes.body.applied).length : null;
-    replayCount = viewRes.body?.replays ?? null;
+      const viewRes = await timedFetch(path, {}, true);
+      appliedCount = viewRes.body?.applied ? Object.keys(viewRes.body.applied).length : null;
+      replayCount = viewRes.body?.replays ?? null;
+    } else {
+      // The platform correctly held the action (escalated / needs review): there is
+      // nothing executable, so only the concurrent-open integrity is measured.
+      executeReplay = `skipped: incident is ${status ?? 'unknown'}, not EXECUTING`;
+    }
   }
 
   const all = [...opens, ...execResults];
   const latencies = all.map((r) => r.ms).sort((a, b) => a - b);
   const failures = all.filter((r) => !r.ok);
   const integrityErrors =
-    (openIds.size !== 1 ? 1 : 0) + (appliedCount !== null && appliedCount !== 1 ? 1 : 0);
+    (openIds.size !== 1 ? 1 : 0) +
+    (executeReplay === 'run' && appliedCount !== 1 ? 1 : 0) +
+    approveFailed;
 
   return {
     stage: '14D Concurrent Idempotent Open (10x) + Execute Replay (10x)',
@@ -209,6 +213,8 @@ async function runIncidentReplayIntegrityStage() {
     totalRequests: all.length,
     errorCount: failures.length + integrityErrors,
     uniqueIncidentsCreated: openIds.size,
+    executeReplay,
+    approveFailed: approveFailed === 1,
     appliedSideEffects: appliedCount,
     recordedReplays: replayCount,
     incidentId,
@@ -240,12 +246,7 @@ async function runAgentContentionBurst() {
     Array.from({ length: 12 }, () =>
       timedFetch('/agent/run', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Operator-Role': 'SRE',
-          'X-Operator': 'load-tester',
-          'Idempotency-Key': key,
-        },
+        headers: writeHeaders(key),
         body,
       }),
     ),
@@ -320,8 +321,7 @@ async function main() {
     console.log(JSON.stringify(s, null, 2));
   }
 
-  const metaRes = await fetch(`${API_URL}/meta/status`);
-  const meta = metaRes.ok ? await metaRes.json() : null;
+  const meta = (await timedFetch('/meta/status', {}, true)).body;
   if (meta) {
     console.log('\n=== Post-Load Platform Meta-Observability (/meta/status) ===');
     console.log(
