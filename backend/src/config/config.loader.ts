@@ -20,13 +20,15 @@ export function adapterConfig() {
     process.env.ADAPTER_CONFIG_PATH ?? 'config/adapters.config.yaml',
   );
   const telemetry = process.env.TELEMETRY_ADAPTER ?? v.telemetry;
+  const changes = process.env.CHANGE_EVENTS_ADAPTER ?? v.changeEvents;
   if (
     !['fixture', 'live'].includes(telemetry) ||
+    !['fixture', 'git'].includes(changes) ||
     v.persistence !== 'typeorm' ||
     v.notifications !== 'in-app'
   )
     throw new Error(
-      'Expected fixture or live telemetry, TypeORM and in-app notifications',
+      'Expected fixture or live telemetry, fixture or git change events, TypeORM and in-app notifications',
     );
   const fixtureDirectory = process.env.FIXTURE_DIRECTORY ?? v.fixtureDirectory;
   if (typeof fixtureDirectory !== 'string' || !fixtureDirectory.trim())
@@ -37,7 +39,8 @@ export function adapterConfig() {
     persistence: v.persistence,
     notifications: v.notifications,
     reasoning: process.env.REASONING_ADAPTER ?? v.reasoning,
-    changeEvents: v.changeEvents,
+    changeEvents: (process.env.CHANGE_EVENTS_ADAPTER ?? v.changeEvents) as
+      'fixture' | 'git',
     remediation: v.remediation,
   };
 }
@@ -195,5 +198,49 @@ export function recoveryConfig() {
     levels: v.levels as string[],
     emergencyCommit: new RegExp(v.emergencyCommitPattern),
     humanRecencyMinutes: v.humanRecencyMinutes as number,
+  };
+}
+
+export function gitChangesConfig() {
+  const v = document(
+    process.env.ADAPTER_CONFIG_PATH ?? 'config/adapters.config.yaml',
+  );
+  const repo = process.env.CHANGE_GIT_REPO ?? v.gitChanges?.repo;
+  const paths: unknown = v.gitChanges?.paths;
+  if (
+    typeof repo !== 'string' ||
+    !repo.trim() ||
+    !Array.isArray(paths) ||
+    !paths.every((p) => typeof p === 'string' && p && !p.startsWith('-'))
+  )
+    throw new Error('Expected gitChanges.repo and gitChanges.paths');
+  return { repo, paths: paths as string[] };
+}
+
+export function attributionConfig() {
+  const v = document(
+    process.env.ATTRIBUTION_CONFIG_PATH ?? 'config/attribution.config.yaml',
+  );
+  const n = (x: unknown, name: string) => {
+    if (typeof x !== 'number' || !Number.isFinite(x) || x < 0)
+      throw new Error(`Expected a non-negative number for ${name}`);
+    return x;
+  };
+  const journeys: Record<string, string> = {};
+  for (const [route, journey] of Object.entries(v.journeys ?? {}))
+    if (typeof journey === 'string') journeys[route] = journey;
+  const share = n(v.minExplainedShare, 'minExplainedShare');
+  if (share > 1) throw new Error('minExplainedShare must be at most 1');
+  return {
+    lookbackHours: n(v.lookbackHours, 'lookbackHours'),
+    effectiveGraceSeconds: n(v.effectiveGraceSeconds, 'effectiveGraceSeconds'),
+    minExplainedShare: share,
+    sev1Burn: n(v.severity?.sev1Burn, 'severity.sev1Burn'),
+    sev2Burn: n(v.severity?.sev2Burn, 'severity.sev2Burn'),
+    alertWindowSeconds: n(
+      v.alertStorm?.windowSeconds,
+      'alertStorm.windowSeconds',
+    ),
+    journeys,
   };
 }

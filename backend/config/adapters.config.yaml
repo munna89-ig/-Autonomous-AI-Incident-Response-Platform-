@@ -1,6 +1,8 @@
 # fixture: evidence comes from imported fixture streams only.
 # live: query Prometheus / Loki / Tempo and probe the collector (TELEMETRY_ADAPTER overrides).
 telemetry: fixture
+# fixture: change events come from the imported fixture only.
+# git: also read infra/mesh and infra/services history from a local Git repository.
 changeEvents: fixture
 reasoning: rules
 remediation: simulated
@@ -29,3 +31,6 @@ liveQuery:
 probe:
   intervalMs: 15000
   failuresToOpen: 2
+gitChanges:
+  repo: ../infra-repo
+  paths: [infra/mesh, infra/services]

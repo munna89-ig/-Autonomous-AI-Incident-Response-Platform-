@@ -1,0 +1,22 @@
+# Phase 4: Attribute, Blast Radius & Severity (R2, R3, R10).
+# Changes are searched from lookbackHours before the incident window to its end.
+lookbackHours: 24
+# A change may take effect at most this long after failures begin and still be a candidate.
+effectiveGraceSeconds: 60
+# The top-ranked change must explain at least this share of classified failures.
+minExplainedShare: 0.5
+severity:
+  # Measured user-visible burn rate over the incident window. Log volume is never used.
+  sev1Burn: 14.4
+  sev2Burn: 1
+alertStorm:
+  windowSeconds: 60
+# Edge routes -> user-visible journeys for the blast radius.
+journeys:
+  /v1/payments/charge: Card payment checkout
+  /v1/payments/refund: Refund
+  /v1/payments/transfer: Wallet transfer
+  /v1/ledger/post: Ledger posting
+  /v1/ledger/balance: Balance lookup
+  /v1/kyc/verify: KYC verification
+  /v1/fx/quote: FX quote

@@ -4,7 +4,13 @@ import type { LogQuery } from './domain/ports/driven/log-query.port.js';
 import type { MetricsQuery } from './domain/ports/driven/metrics-query.port.js';
 import type { TraceQuery } from './domain/ports/driven/trace-query.port.js';
 import type { TelemetryProbe } from './domain/ports/driven/telemetry-probe.port.js';
-import { adapterConfig, liveTelemetryConfig } from './config/config.loader.js';
+import type { ChangeEventQuery } from './domain/ports/driven/change-event.port.js';
+import {
+  adapterConfig,
+  gitChangesConfig,
+  liveTelemetryConfig,
+} from './config/config.loader.js';
+import { GitHistoryChanges } from './adapters/driven/change-events/git-history.adapter.js';
 import { BoundedHttp } from './adapters/driven/telemetry/live/bounded-http.js';
 import {
   CollectorExportMetrics,
@@ -61,6 +67,14 @@ function build() {
   };
 }
 
+/** Fixture mode reads change events from the imported stream only. */
+function changeSource(): ChangeEventQuery {
+  if (adapterConfig().changeEvents !== 'git')
+    return { listChanges: async () => [] };
+  const c = gitChangesConfig();
+  return new GitHistoryChanges(c.repo, c.paths);
+}
+
 const PORTS = Symbol('TelemetryPorts');
 
 @Module({
@@ -86,7 +100,14 @@ const PORTS = Symbol('TelemetryPorts');
       inject: [PORTS],
       useFactory: (p: ReturnType<typeof build>) => p.probe,
     },
+    { provide: TOKENS.changes, useFactory: changeSource },
   ],
-  exports: [TOKENS.metrics, TOKENS.logs, TOKENS.traces, TOKENS.probe],
+  exports: [
+    TOKENS.metrics,
+    TOKENS.logs,
+    TOKENS.traces,
+    TOKENS.probe,
+    TOKENS.changes,
+  ],
 })
 export class TelemetryModule {}

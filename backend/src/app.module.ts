@@ -9,6 +9,7 @@ import { TelemetryController } from './adapters/driving/http/controllers/telemet
 import { AuditController } from './adapters/driving/http/controllers/audit.controller.js';
 import { SloController } from './adapters/driving/http/controllers/slo.controller.js';
 import { CorrelationController } from './adapters/driving/http/controllers/correlation.controller.js';
+import { AttributionController } from './adapters/driving/http/controllers/attribution.controller.js';
 import { TelemetryModule } from './telemetry.module.js';
 @Module({
   imports: [PersistenceModule, TelemetryModule],
@@ -20,6 +21,7 @@ import { TelemetryModule } from './telemetry.module.js';
     AuditController,
     SloController,
     CorrelationController,
+    AttributionController,
   ],
   providers: [AppService],
 })

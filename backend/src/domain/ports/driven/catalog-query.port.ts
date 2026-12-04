@@ -9,6 +9,8 @@ export interface CatalogQuery {
       target_override: number | null;
     }[]
   >;
+  /** Control-plane objects (Kind/name) and the service each belongs to. */
+  controlPlaneObjects(): Promise<{ id: string; service: string }[]>;
   setTarget(service: string, target: number): Promise<boolean>;
   observations(
     stream: string | undefined,

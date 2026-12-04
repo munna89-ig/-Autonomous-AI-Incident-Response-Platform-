@@ -33,6 +33,16 @@ function scope(
 ) {
   const matching = records.filter((r) => serviceOf(r) === service);
   if (matching.length || !records.length) return matching;
+  const others = [
+    ...new Set(records.map(serviceOf).filter((s) => s !== undefined)),
+  ];
+  if (others.length) {
+    // Labelled for other services: never treat internal traffic as the user-visible SLI.
+    notes.push(
+      `${path}: ${records.length} records are labelled for ${others.map(String).join(', ')}, none measured at ${service}; not used for its SLI.`,
+    );
+    return [];
+  }
   notes.push(
     `${path}: no record is labelled service=${service}; all ${records.length} records are treated as measured at ${service}.`,
   );

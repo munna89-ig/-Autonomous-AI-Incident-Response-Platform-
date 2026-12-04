@@ -16,7 +16,7 @@ import {
   StreamNotFoundError,
   evaluateStream,
 } from '../../../../domain/use-cases/slo-evaluation.js';
-import { sloConfig, sloPolicy } from '../../../../config/config.loader.js';
+import { resolveSloPolicy } from '../catalog-policy.js';
 
 @Controller('slo')
 export class SloController {
@@ -25,15 +25,8 @@ export class SloController {
     @Inject(TOKENS.catalog) private readonly catalog: CatalogQuery,
   ) {}
 
-  /** Effective objective: database override > YAML > seeded default. Read per request. */
-  private async policy(service: string | undefined) {
-    const config = sloConfig();
-    const id = service?.trim() || config.measurementPoint;
-    const entry = (await this.catalog.services()).find((s) => s.id === id);
-    if (!entry) throw new NotFoundException('Unknown service');
-    const objective =
-      entry.target_override ?? config.services[id] ?? entry.initial_target;
-    return sloPolicy(id, Number(objective), entry.on_edge_path);
+  private policy(service: string | undefined) {
+    return resolveSloPolicy(this.catalog, service);
   }
 
   @Get('evaluate') async evaluate(

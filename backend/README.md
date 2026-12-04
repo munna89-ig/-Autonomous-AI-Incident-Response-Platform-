@@ -114,6 +114,65 @@ Evidence labels:
 - **measured**: the collector outage in CI, and evidence links checked against live Prometheus, Loki and Tempo
 - **simulated**: correlation scenarios and the re-delivery dedup, checked by unit tests
 
+## Phase 4: Attribute, Blast Radius & Severity (R2, R3, R10)
+
+| HTTP route | Behavior |
+| --- | --- |
+| `GET /attribution?stream=<id>[&service=<svc>]` | Attribute stage over a stored stream: failure modes, ranked changes, cause or NEEDS_REVIEW, blast radius and severity |
+| `GET /attribution/evidence?stream=<id>&id=<evidence id>` | The stored record behind a citation. Every cited metric, log, span, counter, pod and change carries this link |
+
+CLI: `npm run phase1 -- attribute "<stream>"`.
+
+The stage works in five steps:
+
+1. **Classify failures.** Each 5xx and 429 is classified by Envoy `response_flags` x `reporter` from `istio_requests_total`, the Istio TEXT access log (`RESPONSE_FLAGS`) or request rows. The classes are:
+   - UO: pending overflow
+   - UC: connection termination
+   - UH: outlier ejection
+   - UT: 504 deadline
+   - RL: 429 rate limit
+   - URX: retry exhaustion
+   - genuine upstream 5xx: reported by both sidecars
+
+   A service that only relays a dependency's failures is marked a victim (`propagatedFrom`).
+2. **Read change events.** They come from four sources: Git (`git_commits`), the GitOps controller (`gitops_syncs`), the Kubernetes audit log (`k8s_audit`) and feature flags (`feature_flags`), or one `change_events` feed.
+   - Principals are classified as human, bot or service account. Author, committer, merger and applier are kept apart.
+   - Commit, merge and sync times are recorded separately, stored in UTC and shown in UTC+6.
+   - A sync of a revision that Git does not contain is reported as rewritten history.
+   - Each source is listed with whether it was searched.
+3. **Rank candidates by mechanism, not recency.** Each field change is matched to a known mechanism, for example `connectionPool.tcp.maxConnections` lowered → UO at reporter=source with `upstream_cx_overflow` and `upstream_rq_pending_overflow`. Candidates are ranked by the share of failures they explain, then by matching Envoy counters. A candidate is ruled out with a stated reason when:
+   - it took effect after the failures began;
+   - it relaxed a limit;
+   - its object does not resolve in the catalog;
+   - its predicted signature was not observed.
+
+   The same change seen in two sources is merged and marked corroborated.
+4. **Decide.** An `ATTRIBUTED` result names the object, field, old and new value, and the change ID. It cites at least one metric or counter and a log line or trace span, and lists at least one ruled-out alternative.
+
+   Without a matching change, the result can still be:
+   - genuine 503s at both reporters, with a named dependency span (Scenario L): an upstream dependency;
+   - an unready pod (Scenario E): a pod failure.
+
+   Otherwise the result is `NEEDS_REVIEW` with `declineReasons` and `missingEvidence`. This also happens when:
+   - an unknown identifier appears (a similar name is never substituted);
+   - history was rewritten;
+   - two changes tie.
+5. **Size the impact.** Blast radius covers:
+   - the origin service, its callers up to the edge, and affected routes and journeys (`journeys` in `config/attribution.config.yaml`);
+   - the replica scope for a pod failure;
+   - user-visible vs internal vs raw error rates, shed rate, canary error rate and retry amplification.
+
+   Severity comes from the measured user-visible burn over the incident window. SEV-1 is at least 14.4x or a page tier firing. SEV-2 is at least 1x, a latency SLI burning, a segment hidden in the aggregate, or lost edge-path capacity. Otherwise it is SEV-3. With no SLI evidence it is `UNATTRIBUTED`: severity is never inferred from log or alert volume.
+
+Alerts that fire within `alertStorm.windowSeconds` are grouped by the call graph, built from `topology`, CLIENT spans and failure callers. The result is one incident per upstream root, with the other services as symptoms (Scenario O).
+
+Change events come from the imported stream by default. With `changeEvents: git` (or `CHANGE_EVENTS_ADAPTER=git`) the adapter also reads `gitChanges.paths` history from the local repository at `gitChanges.repo` (`CHANGE_GIT_REPO`). It reads field-level YAML diffs per object, with merge commits giving the merger. Git runs without a shell.
+
+`test/unit/attribution/` checks Scenarios A, E, I, J, K, L, O and P plus the decline rules. `test/contracts/git-changes.contract.spec.ts` builds a real Git repository. Evidence labels:
+
+- **simulated**: the scenarios, built from the blueprint descriptions (not the official pack)
+- **measured**: the Git adapter against a real repository, and the API over the stored streams
+
 ## Architecture
 
 Domain entities, symbols, ports and fixture use cases live under `src/domain/`. Nest binds the ports in the composition root. Driving adapters expose HTTP, CLI and worker entry points. Driven adapters own fixture decoding and PostgreSQL access. TypeORM migrations and seeds implement the persistence role labeled Prisma in the planning tree. See [C4 diagrams](docs/c4-architecture.md), [architecture decisions](docs/adr/) and [the phase map](docs/phase-map.md).

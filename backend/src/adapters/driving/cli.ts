@@ -1,9 +1,13 @@
 import { InAppNotifier } from '../driven/notifications/in-app-notifier.adapter.js';
 import {
   adapterConfig,
+  attributionConfig,
+  gitChangesConfig,
   sloConfig,
   sloPolicy,
 } from '../../config/config.loader.js';
+import { attributeStream } from '../../domain/use-cases/attribution.js';
+import { GitHistoryChanges } from '../driven/change-events/git-history.adapter.js';
 import { evaluateStream } from '../../domain/use-cases/slo-evaluation.js';
 import { PostgresCatalog } from '../driven/persistence/catalog-query.adapter.js';
 import { seed } from '../../../typeorm/seed.js';
@@ -19,13 +23,20 @@ import { JsonFixtureSource } from '../driven/telemetry/fixture-telemetry.adapter
 async function main() {
   const [command, argument, service] = process.argv.slice(2);
   if (
-    !['migrate', 'seed', 'import', 'replay', 'evaluate', 'drain'].includes(
-      command,
-    ) ||
-    (['import', 'replay', 'evaluate'].includes(command) && !argument)
+    ![
+      'migrate',
+      'seed',
+      'import',
+      'replay',
+      'evaluate',
+      'attribute',
+      'drain',
+    ].includes(command) ||
+    (['import', 'replay', 'evaluate', 'attribute'].includes(command) &&
+      !argument)
   ) {
     throw new Error(
-      'Usage: phase1 migrate | seed | import <fixture-relative-path> | replay <stream> | evaluate <stream> [service] | drain',
+      'Usage: phase1 migrate | seed | import <fixture-relative-path> | replay <stream> | evaluate <stream> [service] | attribute <stream> | drain',
     );
   }
   const config = adapterConfig();
@@ -58,6 +69,47 @@ async function main() {
           store,
           argument,
           sloPolicy(id, Number(objective), entry.on_edge_path),
+        );
+      }
+      case 'attribute': {
+        const slo = sloConfig();
+        const catalog = new PostgresCatalog(db);
+        const [services, objects] = await Promise.all([
+          catalog.services(),
+          catalog.controlPlaneObjects(),
+        ]);
+        const id = service ?? slo.measurementPoint;
+        const entry = services.find((s) => s.id === id);
+        if (!entry) throw new Error('Unknown service ' + id);
+        const objective =
+          entry.target_override ?? slo.services[id] ?? entry.initial_target;
+        const git =
+          config.changeEvents === 'git' ? gitChangesConfig() : undefined;
+        return await attributeStream(
+          {
+            store,
+            changes: git
+              ? new GitHistoryChanges(git.repo, git.paths)
+              : undefined,
+          },
+          argument,
+          {
+            sloPolicy: sloPolicy(id, Number(objective), entry.on_edge_path),
+            catalog: {
+              services: new Map(
+                services.map((s) => [
+                  s.id,
+                  { team: s.team, onEdgePath: s.on_edge_path },
+                ]),
+              ),
+              objects: Object.fromEntries(
+                objects.map((o) => [o.id, o.service]),
+              ),
+            },
+            policy: attributionConfig(),
+            link: (stream, _kind, ref) =>
+              `/attribution/evidence?stream=${encodeURIComponent(stream)}&id=${encodeURIComponent(ref)}`,
+          },
         );
       }
       case 'drain':

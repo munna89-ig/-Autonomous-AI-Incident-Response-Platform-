@@ -8,6 +8,11 @@ export class PostgresCatalog implements CatalogQuery {
       'SELECT s.*, p.initial_target, p.target_override FROM cha_bagan_ops.services s JOIN cha_bagan_ops.service_slos p ON s.id=p.service ORDER BY s.id',
     );
   }
+  controlPlaneObjects(): ReturnType<CatalogQuery['controlPlaneObjects']> {
+    return this.db.query(
+      'SELECT id, service FROM cha_bagan_ops.control_plane_objects ORDER BY id',
+    );
+  }
   async setTarget(service: string, target: number) {
     const [, count] = await this.db.query(
       'UPDATE cha_bagan_ops.service_slos SET target_override=$2 WHERE service=$1 RETURNING service',
