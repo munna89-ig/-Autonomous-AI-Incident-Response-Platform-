@@ -16,7 +16,9 @@ import type { AuditStore } from '../../../../domain/ports/driven/audit-store.por
 import type { CatalogQuery } from '../../../../domain/ports/driven/catalog-query.port.js';
 import type { ChangeEventQuery } from '../../../../domain/ports/driven/change-event.port.js';
 import type { Clock } from '../../../../domain/ports/driven/clock.port.js';
+import type { Reasoning } from '../../../../domain/ports/driven/reasoning.port.js';
 import type { RemediationGateway } from '../../../../domain/ports/driven/remediation.port.js';
+import { buildReasoningAdapter } from '../../../../reasoning.module.js';
 import {
   executeAction,
   verifyIncident,
@@ -82,10 +84,16 @@ export class IncidentsController {
     @Inject(TOKENS.clock) private readonly clock: Clock,
     @Inject(TOKENS.remediation)
     private readonly gateway: RemediationGateway,
+    @Inject(TOKENS.reasoning) private readonly reasoning: Reasoning,
   ) {}
 
   private deps() {
-    return { store: this.store, clock: this.clock, changes: this.changes };
+    return {
+      store: this.store,
+      clock: this.clock,
+      changes: this.changes,
+      reasoning: buildReasoningAdapter() ?? this.reasoning,
+    };
   }
 
   @Post() async open(

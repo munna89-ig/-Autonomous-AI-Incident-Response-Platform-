@@ -8,6 +8,7 @@ import { PostgresCatalog } from './adapters/driven/persistence/catalog-query.ada
 import { JsonFixtureSource } from './adapters/driven/telemetry/fixture-telemetry.adapter.js';
 import { SystemClock } from './adapters/driven/clock/system-clock.adapter.js';
 import { SimulatedGitOps } from './adapters/driven/remediation/simulated-gitops.adapter.js';
+import { LocalGitPrRemediation } from './adapters/driven/remediation/git-pr.adapter.js';
 import { adapterConfig } from './config/config.loader.js';
 
 @Module({
@@ -36,7 +37,15 @@ import { adapterConfig } from './config/config.loader.js';
       }),
     },
     { provide: TOKENS.clock, useClass: SystemClock },
-    { provide: TOKENS.remediation, useFactory: () => new SimulatedGitOps() },
+    {
+      provide: TOKENS.remediation,
+      useFactory: () => {
+        const cfg = adapterConfig();
+        return cfg.remediation === 'git-pr'
+          ? new LocalGitPrRemediation(cfg.remediationGitRepo)
+          : new SimulatedGitOps();
+      },
+    },
   ],
   exports: [
     DataSource,

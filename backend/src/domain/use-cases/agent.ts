@@ -32,6 +32,7 @@ import {
 } from '../agent/loop.js';
 
 export const KILL_SWITCH_STREAM = 'platform/kill-switch';
+export const TAKEOVER_STREAM_PREFIX = 'agent/takeover/';
 export const CORRECTIONS_STREAM = 'learning/corrections';
 export const CALIBRATION_STREAM = 'learning/calibration';
 export const AGENT_STREAM_PREFIX = 'agent/';
@@ -242,7 +243,12 @@ export async function editIncidentPlan(
     actor: string;
     role: string;
   },
-): Promise<{ incidentId: string; editedStep: number; planCount: number }> {
+): Promise<{
+  incidentId: string;
+  editedStep: number;
+  planCount: number;
+  correctionId: string;
+}> {
   const stream = incidentStream(input.incidentId);
   const history = await store.read(stream);
   const view = project(input.incidentId, history);
@@ -271,6 +277,7 @@ export async function editIncidentPlan(
         }
       : p,
   );
+  const originalStep = view.plan[targetIdx];
   const at = clock.now().toISOString();
   await store.append({
     stream,
@@ -303,10 +310,101 @@ export async function editIncidentPlan(
       planCount: updatedPlan.length,
     },
   });
+  // Blueprint R15/R14: every human plan edit is also stored as a reusable operator correction.
+  const correction = await recordOperatorCorrection(store, clock, {
+    incidentId: input.incidentId,
+    service: view.service,
+    wrongCause: originalStep.target,
+    correctedObject: input.target ?? originalStep.target,
+    correctedField: `plan.step[${input.step}]`,
+    note: `Human edited plan step ${input.step}: ${input.title ?? originalStep.title}`,
+    actor: input.actor,
+    role: input.role,
+  });
   return {
     incidentId: input.incidentId,
     editedStep: input.step,
     planCount: updatedPlan.length,
+    correctionId: correction.id,
+  };
+}
+
+/** Human checkpoint: take over (or release) a running agent on one incident at any step. */
+export async function isIncidentTakenOver(
+  store: AuditStore,
+  incidentId: string,
+): Promise<boolean> {
+  const history = await store.read(`${TAKEOVER_STREAM_PREFIX}${incidentId}`);
+  const last = history.at(-1);
+  return last?.type === 'agent.taken_over';
+}
+
+export async function takeOverIncidentAgent(
+  store: AuditStore,
+  clock: Clock,
+  input: {
+    incidentId: string;
+    takenOver: boolean;
+    actor: string;
+    role: string;
+    reason: string;
+  },
+): Promise<{
+  incidentId: string;
+  takenOver: boolean;
+  autonomy: AutonomyLevel;
+  at: string;
+}> {
+  const at = clock.now().toISOString();
+  const tStream = `${TAKEOVER_STREAM_PREFIX}${input.incidentId}`;
+  const tHistory = await store.read(tStream);
+  const type = input.takenOver ? 'agent.taken_over' : 'agent.released';
+  const payload: Fields = {
+    incidentId: input.incidentId,
+    takenOver: input.takenOver,
+    actor: input.actor,
+    role: input.role,
+    reason: input.reason,
+    at,
+  };
+  await store.append({
+    stream: tStream,
+    expectedVersion: tHistory.length,
+    key: `takeover-${input.incidentId}-${tHistory.length}-${input.takenOver ? 'on' : 'off'}`,
+    fingerprint: fnv1a(JSON.stringify(payload)),
+    events: [{ type, payload }],
+    messages: [{ type, payload }],
+    result: payload,
+  });
+
+  // Also drop the incident's autonomy to L0 when a human takes over.
+  const incStream = incidentStream(input.incidentId);
+  const incHistory = await store.read(incStream);
+  const view = project(input.incidentId, incHistory);
+  if (input.takenOver && view && view.status !== 'RESOLVED' && view.autonomy !== 'L0') {
+    await store.append({
+      stream: incStream,
+      expectedVersion: view.version,
+      key: `takeover-l0-${input.incidentId}-${view.version}`,
+      fingerprint: fnv1a(`takeover-l0:${input.incidentId}:${at}`),
+      events: [
+        ev.decision('autonomy', {
+          value: 'L0',
+          actor: input.actor,
+          role: input.role,
+          at,
+          note: `Human takeover: ${input.reason}`,
+        }),
+      ],
+      messages: [],
+      result: { incidentId: input.incidentId, autonomy: 'L0' },
+    });
+  }
+  return {
+    incidentId: input.incidentId,
+    takenOver: input.takenOver,
+    autonomy: input.takenOver ? 'L0' : (view?.autonomy ?? 'L1'),
+    at,
   };
 }
 
@@ -381,7 +479,9 @@ export async function runAgentAndPersist(
     evidence: input.evidence,
     reasoning: deps.reasoning,
     now: () => deps.clock.now().getTime(),
-    isKillSwitchActive: async () => (await getKillSwitchState(deps.store)).active,
+    isKillSwitchActive: async () =>
+      (await getKillSwitchState(deps.store)).active ||
+      (await isIncidentTakenOver(deps.store, input.incidentId)),
     priorCorrections: corrections,
     budgetLimits: input.budgetLimits,
     tools: input.tools,

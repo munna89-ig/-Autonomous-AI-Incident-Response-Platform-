@@ -36,6 +36,10 @@ export function adapterConfig() {
   const reasoning = process.env.REASONING_ADAPTER ?? v.reasoning ?? 'rules';
   if (!['rules', 'llm', 'fault'].includes(reasoning))
     throw new Error('Expected rules, llm or fault reasoning adapter');
+  const remediation =
+    process.env.REMEDIATION_ADAPTER ?? v.remediation ?? 'simulated';
+  if (!['simulated', 'git-pr'].includes(remediation))
+    throw new Error('Expected simulated or git-pr remediation adapter');
   return {
     fixtureDirectory,
     telemetry: telemetry as 'fixture' | 'live',
@@ -44,7 +48,12 @@ export function adapterConfig() {
     reasoning: reasoning as 'rules' | 'llm' | 'fault',
     changeEvents: (process.env.CHANGE_EVENTS_ADAPTER ?? v.changeEvents) as
       'fixture' | 'git',
-    remediation: v.remediation,
+    remediation: remediation as 'simulated' | 'git-pr',
+    remediationGitRepo:
+      process.env.REMEDIATION_GIT_REPO ??
+      (typeof v.remediationGitRepo === 'string'
+        ? v.remediationGitRepo
+        : '../infra-repo.git'),
   };
 }
 

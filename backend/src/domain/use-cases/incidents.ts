@@ -25,6 +25,9 @@ import {
 import type { AuditStore } from '../ports/driven/audit-store.port.js';
 import type { ChangeEventQuery } from '../ports/driven/change-event.port.js';
 import type { Clock } from '../ports/driven/clock.port.js';
+import type { Reasoning } from '../ports/driven/reasoning.port.js';
+import type { Evidence } from '../entities/observation.entity.js';
+import { runAgentAndPersist } from './agent.js';
 import { safetyFacts } from '../safety-chain/facts.js';
 import {
   AUTONOMY_LEVELS,
@@ -41,6 +44,7 @@ export interface IncidentDeps {
   store: AuditStore;
   clock: Clock;
   changes?: ChangeEventQuery;
+  reasoning?: Reasoning;
 }
 
 export interface IncidentOptions {
@@ -308,6 +312,60 @@ export async function openIncident(
     messages,
     result,
   });
+
+  // Automatic bounded agent run when a Reasoning adapter is wired (respects Kill Switch & all 5 guardrails).
+  if (deps.reasoning) {
+    const agentEvidence: Evidence[] = [];
+    for (const c of analysis.attribution.evidence.slice(0, 12)) {
+      agentEvidence.push({
+        id: c.id,
+        source: c.kind,
+        timestamp: new Date(incidentClock).toISOString(),
+        attributes: {
+          detail: c.detail,
+          ...(c.link ? { link: c.link } : {}),
+        },
+      });
+    }
+    for (const ch of analysis.changeHistory.events.slice(0, 8)) {
+      agentEvidence.push({
+        id: ch.id,
+        source: ch.source,
+        timestamp: new Date(incidentClock).toISOString(),
+        attributes: {
+          controlPlaneObject: ch.object,
+          commit: ch.id,
+          message: ch.message ?? '',
+        },
+      });
+    }
+    const agentRes = await runAgentAndPersist(
+      { store: deps.store, clock: deps.clock, reasoning: deps.reasoning },
+      {
+        incidentId: id,
+        service: analysis.blastRadius.origin ?? sloPolicy.service,
+        autonomy,
+        evidence: agentEvidence,
+        idempotencyKey: `auto-${id}`,
+      },
+    );
+    return {
+      replayed: false,
+      created: true,
+      result: {
+        ...stored,
+        agentRun: {
+          runId: agentRes.runId,
+          adapter: agentRes.adapter.adapter,
+          outcome: agentRes.outcome,
+          steps: agentRes.trajectory.length,
+          promptInjectionsFlagged: agentRes.promptInjections.length,
+          reusedCorrectionIds: agentRes.reusedCorrectionIds,
+        },
+      },
+    };
+  }
+
   return { replayed: false, created: true, result: stored };
 }
 

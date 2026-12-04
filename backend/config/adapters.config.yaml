@@ -6,7 +6,9 @@ telemetry: fixture
 changeEvents: fixture
 # rules | llm | fault (REASONING_ADAPTER env var overrides for live swap without code edits)
 reasoning: rules
+# simulated | git-pr (REMEDIATION_ADAPTER env var overrides for live swap without code edits)
 remediation: simulated
+remediationGitRepo: ../infra-repo.git
 persistence: typeorm
 notifications: in-app
 fixtureDirectory: fixtures

@@ -31,6 +31,7 @@ import {
   recordOperatorCorrection,
   runAgentAndPersist,
   setKillSwitch,
+  takeOverIncidentAgent,
 } from '../../../../domain/use-cases/agent.js';
 import { agentConfig } from '../../../../config/config.loader.js';
 import { buildReasoningAdapter } from '../../../../reasoning.module.js';
@@ -60,17 +61,23 @@ export class AgentController {
 
   @Post('run')
   @HttpCode(200)
-  async run(@Body() body: Record<string, unknown>) {
+  async run(
+    @Headers() headers: Record<string, string | undefined>,
+    @Body() body: Record<string, unknown>,
+  ) {
+    if (headers['x-operator-role'] === 'Manager') {
+      throw new ForbiddenException('Role Manager may not trigger agent runs');
+    }
     if (!body || typeof body !== 'object') {
       throw new BadRequestException('Expected JSON body');
     }
     const incidentId =
       typeof body.incidentId === 'string' && body.incidentId.trim()
-        ? body.incidentId.trim()
+        ? body.incidentId.trim().slice(0, 64)
         : 'INC-adhoc';
     const service =
       typeof body.service === 'string' && body.service.trim()
-        ? body.service.trim()
+        ? body.service.trim().slice(0, 64)
         : 'payments-api';
     const autonomy =
       typeof body.autonomy === 'string' &&
@@ -78,6 +85,9 @@ export class AgentController {
         ? (body.autonomy as AutonomyLevel)
         : 'L1';
 
+    if (Array.isArray(body.evidence) && body.evidence.length > 100) {
+      throw new BadRequestException('Evidence batch exceeds maximum of 100 items');
+    }
     const evidence: Evidence[] = Array.isArray(body.evidence)
       ? (body.evidence as Evidence[])
       : [];
@@ -111,9 +121,39 @@ export class AgentController {
   }
 
   @Get('trajectories/:runId') async trajectory(@Param('runId') runId: string) {
+    if (!/^[A-Za-z0-9._:-]{1,128}$/.test(runId)) {
+      throw new BadRequestException('Invalid runId format');
+    }
     const found = await readAgentTrajectory(this.store, runId);
     if (!found) throw new NotFoundException(`Trajectory ${runId} not found`);
     return found;
+  }
+
+  @Post('takeover/:incidentId')
+  @HttpCode(200)
+  takeover(
+    @Param('incidentId') incidentId: string,
+    @Headers() headers: Record<string, string | undefined>,
+    @Body() body: Record<string, unknown>,
+  ) {
+    const role = headers['x-operator-role'] ?? 'SRE';
+    if (role === 'Manager') {
+      throw new ForbiddenException('Role Manager may not take over an agent');
+    }
+    const takenOver =
+      typeof body?.takenOver === 'boolean' ? body.takenOver : true;
+    return takeOverIncidentAgent(this.store, this.clock, {
+      incidentId,
+      takenOver,
+      actor: headers['x-operator'] ?? 'operator',
+      role,
+      reason:
+        typeof body?.reason === 'string' && body.reason.trim()
+          ? body.reason.trim()
+          : takenOver
+            ? 'Human operator took over agent'
+            : 'Human operator released takeover',
+    });
   }
 
   @Get('kill-switch') getKillSwitch() {
@@ -228,7 +268,13 @@ export class AgentController {
 
   @Post('learn/corrections')
   @HttpCode(201)
-  createCorrection(@Body() body: Record<string, unknown>) {
+  createCorrection(
+    @Headers() headers: Record<string, string | undefined>,
+    @Body() body: Record<string, unknown>,
+  ) {
+    if (headers['x-operator-role'] === 'Manager') {
+      throw new ForbiddenException('Role Manager may not record operator corrections');
+    }
     const reqFields = [
       'incidentId',
       'service',

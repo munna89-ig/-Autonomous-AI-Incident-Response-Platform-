@@ -15,10 +15,12 @@ import {
   enforceApprovalTimeout,
   getCalibrationReport,
   getKillSwitchState,
+  listOperatorCorrections,
   readAgentTrajectory,
   recordOperatorCorrection,
   runAgentAndPersist,
   setKillSwitch,
+  takeOverIncidentAgent,
 } from '../../../src/domain/use-cases/agent.js';
 import {
   ev,
@@ -418,7 +420,7 @@ describe('Phase 7 — Scenarios Q, R, Kill Switch & Learning (R14–R16)', () =>
       result: { ok: true },
     });
 
-    // 1. Plan Edit checkpoint updates step title cleanly.
+    // 1. Plan Edit checkpoint updates step title AND stores the edit as a reusable OperatorCorrection.
     const edited = await editIncidentPlan(store, clock, {
       incidentId: incId,
       step: 1,
@@ -427,6 +429,9 @@ describe('Phase 7 — Scenarios Q, R, Kill Switch & Learning (R14–R16)', () =>
       role: 'SRE',
     });
     expect(edited.editedStep).toBe(1);
+    expect(edited.correctionId).toMatch(/^COR-/);
+    const savedCorrections = await listOperatorCorrections(store);
+    expect(savedCorrections.some((c) => c.id === edited.correctionId)).toBe(true);
     const afterEdit = project(incId, await store.read(incidentStream(incId)))!;
     expect(afterEdit.plan[0].title).toBe('Edited scoped revert PR title');
     expect(afterEdit.decisions.plan?.value).toBe('edited');
@@ -441,6 +446,36 @@ describe('Phase 7 — Scenarios Q, R, Kill Switch & Learning (R14–R16)', () =>
     expect(ks.droppedIncidentIds).toEqual([incId]);
     const afterKs = project(incId, await store.read(incidentStream(incId)))!;
     expect(afterKs.autonomy).toBe('L0');
+
+    // Release global Kill Switch so we can independently verify per-incident Human Takeover.
+    await setKillSwitch(store, clock, {
+      active: false,
+      actor: 'platform-lead',
+      reason: 'Release for takeover test',
+    });
+
+    // 2b. Human Takeover drops incident to L0 and halts agent runs on that incident within 1 step.
+    const taken = await takeOverIncidentAgent(store, clock, {
+      incidentId: incId,
+      takenOver: true,
+      actor: 'sre-lead',
+      role: 'SRE',
+      reason: 'Manual investigation',
+    });
+    expect(taken.takenOver).toBe(true);
+    expect(taken.autonomy).toBe('L0');
+    const blockedRun = await runAgentAndPersist(
+      { store, clock, reasoning: new DeterministicRulesReasoningAdapter() },
+      {
+        incidentId: incId,
+        service: 'payments-api',
+        autonomy: 'L2',
+        evidence: [SCENARIO_Q_EVIDENCE[0]],
+        idempotencyKey: 'AGT-taken-over-check',
+      },
+    );
+    expect(blockedRun.outcome).toBe('HALTED_KILL_SWITCH');
+    expect(blockedRun.effectiveAutonomy).toBe('L0');
 
     // 3. Approval Timeout advances clock past 15m -> escalates, NEVER auto-approves.
     nowMs = Date.now() + 20 * 60_000;
