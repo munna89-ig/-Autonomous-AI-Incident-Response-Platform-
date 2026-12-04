@@ -196,27 +196,34 @@ describe('Section 9 & 11: severity override command and PATCH /incidents/:id', (
     const sev2 = await controller.list('20', 'SEV-2');
     expect(sev2.map((x) => x.id)).toEqual([idE]);
 
-    // PATCH /incidents/:id changes severity
-    const patched = await controller.patch(
-      idE,
-      { 'idempotency-key': 'patch-sev-1', 'x-operator-role': 'SRE', 'x-operator': 'sre.tara' },
-      { severity: 'SEV-1', reason: 'Elevated during checkout peak' },
-    );
-    expect(patched).toMatchObject({
-      incidentId: idE,
-      severity: 'SEV-1',
-      previousSeverity: 'SEV-2',
-    });
-
-    // PATCH /incidents/:id status=NEEDS_REVIEW rejects plan when in AWAITING_APPROVAL
-    const beforeA = await h.read(idA);
-    if (beforeA.status === 'AWAITING_APPROVAL') {
-      const sentBack = await controller.patch(
-        idA,
-        { 'idempotency-key': 'patch-rev-1', 'x-operator-role': 'SRE', 'x-operator': 'sre.tara' },
-        { status: 'NEEDS_REVIEW', reason: 'Double-check blast radius' },
+    const prevHeaderAuth = process.env.ALLOW_HEADER_AUTH;
+    process.env.ALLOW_HEADER_AUTH = 'true';
+    try {
+      // PATCH /incidents/:id changes severity
+      const patched = await controller.patch(
+        idE,
+        { 'idempotency-key': 'patch-sev-1', 'x-operator-role': 'SRE', 'x-operator': 'sre.tara' },
+        { severity: 'SEV-1', reason: 'Elevated during checkout peak' },
       );
-      expect(sentBack.status).toBe('NEEDS_REVIEW');
+      expect(patched).toMatchObject({
+        incidentId: idE,
+        severity: 'SEV-1',
+        previousSeverity: 'SEV-2',
+      });
+
+      // PATCH /incidents/:id status=NEEDS_REVIEW rejects plan when in AWAITING_APPROVAL
+      const beforeA = await h.read(idA);
+      if (beforeA.status === 'AWAITING_APPROVAL') {
+        const sentBack = await controller.patch(
+          idA,
+          { 'idempotency-key': 'patch-rev-1', 'x-operator-role': 'SRE', 'x-operator': 'sre.tara' },
+          { status: 'NEEDS_REVIEW', reason: 'Double-check blast radius' },
+        );
+        expect(sentBack.status).toBe('NEEDS_REVIEW');
+      }
+    } finally {
+      if (prevHeaderAuth === undefined) delete process.env.ALLOW_HEADER_AUTH;
+      else process.env.ALLOW_HEADER_AUTH = prevHeaderAuth;
     }
 
     expect(readSpy).toHaveBeenCalled();

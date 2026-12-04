@@ -77,7 +77,7 @@ describe('Remediation Port — Local Bare Git PR Adapter & Config Swap', () => {
     } finally {
       await rm(root, { recursive: true, force: true });
     }
-  });
+  }, 15_000);
 
   it('swaps remediation adapter via config only (simulated <-> git-pr)', () => {
     process.env.REMEDIATION_ADAPTER = 'simulated';

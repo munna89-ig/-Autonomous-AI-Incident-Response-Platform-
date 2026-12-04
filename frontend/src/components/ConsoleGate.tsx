@@ -6,6 +6,7 @@ import {
   clearStoredSession,
   fetchCurrentUser,
   mapBackendRole,
+  OPERATOR_SESSION_KEY,
   readStoredSession,
   saveStoredSession,
 } from "@/lib/auth";
@@ -25,28 +26,34 @@ export function ConsoleGate() {
         return;
       }
 
-      if (active) setAuthorized(true);
-
-      // Revalidate session profile against /auth/me when backend is reachable.
-      const profile = await fetchCurrentUser(session.accessToken);
+      const result = await fetchCurrentUser(session.accessToken);
       if (!active) return;
-      if (profile) {
+
+      if (result.status === "unauthorized") {
+        clearStoredSession();
+        router.replace("/login");
+        return;
+      }
+
+      if (result.status === "ok") {
         const remember = Boolean(
-          window.localStorage.getItem("cha_bagan_operator_session"),
+          window.localStorage.getItem(OPERATOR_SESSION_KEY),
         );
         saveStoredSession(
           {
             ...session,
-            email: profile.email,
-            name: profile.fullName,
-            role: mapBackendRole(profile.role),
-            backendRole: profile.role,
-            userId: profile.id,
-            teamId: profile.teamId,
+            email: result.user.email,
+            name: result.user.fullName,
+            role: mapBackendRole(result.user.role),
+            backendRole: result.user.role,
+            userId: result.user.id,
+            teamId: result.user.teamId,
           },
           remember,
         );
       }
+
+      setAuthorized(true);
     };
     const timer = setTimeout(() => {
       void bootstrap();

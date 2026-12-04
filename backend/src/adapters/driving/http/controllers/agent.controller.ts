@@ -19,8 +19,11 @@ import type { SelfObservabilityPort } from '../../../../domain/ports/driven/obse
 import type { Reasoning } from '../../../../domain/ports/driven/reasoning.port.js';
 import type { TokenService } from '../../../../domain/ports/driven/auth-tokens.port.js';
 import type { UserRepository } from '../../../../domain/ports/driven/user-repository.port.js';
-import { checkPermission } from '../../../../domain/auth/rbac.js';
-import { resolveRequestIdentity } from '../auth-context.js';
+import { readIncident } from '../../../../domain/use-cases/incidents.js';
+import {
+  assertIdentityPermission,
+  requireMutatingIdentity,
+} from '../auth-context.js';
 import { TOKENS } from '../../../../domain/ports/tokens.js';
 import {
   AUTONOMY_LEVELS,
@@ -54,6 +57,18 @@ export class AgentController {
     @Inject(TOKENS.tokens) private readonly tokens: TokenService,
   ) {}
 
+  private async serviceTeams(serviceId: string): Promise<string[]> {
+    const services = await this.catalog.services();
+    const match = services.find((s) => s.id === serviceId);
+    return match?.team ? [match.team] : [];
+  }
+
+  private async incidentTeams(incidentId: string): Promise<string[]> {
+    const view = await readIncident(this.store, incidentId).catch(() => null);
+    if (!view?.service) return [];
+    return this.serviceTeams(view.service);
+  }
+
   @Get('status') async status() {
     const cfg = agentConfig();
     const active = buildReasoningAdapter();
@@ -74,7 +89,7 @@ export class AgentController {
     @Headers() headers: Record<string, string | undefined>,
     @Body() body: Record<string, unknown>,
   ) {
-    const identity = await resolveRequestIdentity(
+    const identity = await requireMutatingIdentity(
       headers,
       this.users,
       this.tokens,
@@ -213,22 +228,24 @@ export class AgentController {
 
   @Post('takeover/:incidentId')
   @HttpCode(200)
-  takeover(
+  async takeover(
     @Param('incidentId') incidentId: string,
     @Headers() headers: Record<string, string | undefined>,
     @Body() body: Record<string, unknown>,
   ) {
-    const role = headers['x-operator-role'] ?? 'SRE';
-    if (role === 'Manager') {
-      throw new ForbiddenException('Role Manager may not take over an agent');
-    }
+    const identity = await requireMutatingIdentity(
+      headers,
+      this.users,
+      this.tokens,
+    );
+    assertIdentityPermission(identity, 'autonomy:control');
     const takenOver =
       typeof body?.takenOver === 'boolean' ? body.takenOver : true;
     return takeOverIncidentAgent(this.store, this.clock, {
       incidentId,
       takenOver,
-      actor: headers['x-operator'] ?? 'operator',
-      role,
+      actor: identity.actor ?? 'operator',
+      role: identity.operatorRole!,
       reason:
         typeof body?.reason === 'string' && body.reason.trim()
           ? body.reason.trim()
@@ -248,23 +265,13 @@ export class AgentController {
     @Headers() headers: Record<string, string | undefined>,
     @Body() body: Record<string, unknown>,
   ) {
-    const identity = await resolveRequestIdentity(
+    const identity = await requireMutatingIdentity(
       headers,
       this.users,
       this.tokens,
     );
-    const role = identity.operatorRole;
-    if (role) {
-      const authz = checkPermission(
-        { role, teamId: identity.teamId ?? null },
-        'kill_switch:activate',
-      );
-      if (!authz.allowed) {
-        throw new ForbiddenException(
-          authz.reason ?? `Role ${role} may not toggle the Kill Switch`,
-        );
-      }
-    }
+    assertIdentityPermission(identity, 'kill_switch:activate');
+    const role = identity.operatorRole!;
     const active =
       typeof body?.active === 'boolean'
         ? body.active
@@ -312,8 +319,19 @@ export class AgentController {
   @HttpCode(200)
   async checkApprovalTimeout(
     @Param('incidentId') incidentId: string,
+    @Headers() headers: Record<string, string | undefined>,
     @Body() body: Record<string, unknown>,
   ) {
+    const identity = await requireMutatingIdentity(
+      headers,
+      this.users,
+      this.tokens,
+    );
+    const teams =
+      identity.operatorRole === 'Service Owner'
+        ? await this.incidentTeams(incidentId)
+        : [];
+    assertIdentityPermission(identity, 'remediation:decide', teams);
     const timeoutMinutes =
       typeof body?.timeoutMinutes === 'number' && body.timeoutMinutes > 0
         ? body.timeoutMinutes
@@ -337,21 +355,13 @@ export class AgentController {
     @Headers() headers: Record<string, string | undefined>,
     @Body() body: Record<string, unknown>,
   ) {
-    const identity = await resolveRequestIdentity(
+    const identity = await requireMutatingIdentity(
       headers,
       this.users,
       this.tokens,
     );
-    const role = identity.operatorRole ?? 'SRE';
-    const authz = checkPermission(
-      { role, teamId: identity.teamId ?? null },
-      'plan:edit',
-    );
-    if (!authz.allowed) {
-      throw new ForbiddenException(
-        authz.reason ?? `Role ${role} may not edit remediation plans`,
-      );
-    }
+    assertIdentityPermission(identity, 'plan:edit');
+    const role = identity.operatorRole!;
     if (typeof body?.step !== 'number' || !Number.isInteger(body.step)) {
       throw new BadRequestException('Expected integer field "step"');
     }
@@ -378,13 +388,15 @@ export class AgentController {
 
   @Post('learn/corrections')
   @HttpCode(201)
-  createCorrection(
+  async createCorrection(
     @Headers() headers: Record<string, string | undefined>,
     @Body() body: Record<string, unknown>,
   ) {
-    if (headers['x-operator-role'] === 'Manager') {
-      throw new ForbiddenException('Role Manager may not record operator corrections');
-    }
+    const identity = await requireMutatingIdentity(
+      headers,
+      this.users,
+      this.tokens,
+    );
     const reqFields = [
       'incidentId',
       'service',
@@ -398,21 +410,21 @@ export class AgentController {
         throw new BadRequestException(`Expected non-empty string field "${f}"`);
       }
     }
+    const service = (body.service as string).trim();
+    const teams =
+      identity.operatorRole === 'Service Owner'
+        ? await this.serviceTeams(service)
+        : [];
+    assertIdentityPermission(identity, 'attribution:decide', teams);
     return recordOperatorCorrection(this.store, this.clock, {
       incidentId: (body.incidentId as string).trim(),
-      service: (body.service as string).trim(),
+      service,
       wrongCause: (body.wrongCause as string).trim(),
       correctedObject: (body.correctedObject as string).trim(),
       correctedField: (body.correctedField as string).trim(),
       note: (body.note as string).trim(),
-      actor:
-        typeof body.actor === 'string' && body.actor.trim()
-          ? body.actor.trim()
-          : 'sre-operator',
-      role:
-        typeof body.role === 'string' && body.role.trim()
-          ? body.role.trim()
-          : 'SRE',
+      actor: identity.actor ?? 'operator',
+      role: identity.operatorRole!,
     });
   }
 

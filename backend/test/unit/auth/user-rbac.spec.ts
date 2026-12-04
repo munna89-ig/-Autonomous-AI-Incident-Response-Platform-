@@ -4,7 +4,9 @@ import { BcryptPasswordHasher } from '../../../src/adapters/driven/auth/bcrypt-p
 import { HmacTokenService } from '../../../src/adapters/driven/auth/hmac-token.adapter.js';
 import { AgentController } from '../../../src/adapters/driving/http/controllers/agent.controller.js';
 import { AuthController } from '../../../src/adapters/driving/http/controllers/auth.controller.js';
+import { CatalogController } from '../../../src/adapters/driving/http/controllers/catalog.controller.js';
 import { IncidentsController } from '../../../src/adapters/driving/http/controllers/incidents.controller.js';
+import { TelemetryController } from '../../../src/adapters/driving/http/controllers/telemetry.controller.js';
 import { checkPermission, hasPermission } from '../../../src/domain/auth/rbac.js';
 import {
   Team,
@@ -504,5 +506,221 @@ describe('User entity, authentication & RBAC matrix', () => {
     await expect(
       authCtrl.me({ authorization: 'Bearer invalid.token.here' }),
     ).rejects.toBeInstanceOf(HttpException);
+  });
+
+  it('blocks unauthenticated header spoofing, enforces alg=HS256 + logout revocation, and guards all mutating endpoints', async () => {
+    const hasher = new BcryptPasswordHasher(4);
+    const repo = new MemoryUserRepository(await seedTestUsers(hasher));
+    const tokens = new HmacTokenService('unit-test-secret');
+    const h = harness();
+    const catalog = makeCatalog(h.store);
+    const clock = { now: () => new Date('2026-12-04T12:45:00Z') };
+
+    const authCtrl = new AuthController(repo, hasher, tokens, clock);
+    const sreLogin = await authCtrl.login({
+      email: 'sre@chabagan.ops',
+      password: 'ChaBaganDemo!2026',
+    });
+    const managerLogin = await authCtrl.login({
+      email: 'manager@chabagan.ops',
+      password: 'ChaBaganDemo!2026',
+    });
+    const ledgerOwnerLogin = await authCtrl.login({
+      email: 'ledger.owner@chabagan.ops',
+      password: 'ChaBaganDemo!2026',
+    });
+    const paymentsOwnerLogin = await authCtrl.login({
+      email: 'payments.owner@chabagan.ops',
+      password: 'ChaBaganDemo!2026',
+    });
+
+    const opened = await h.open(await h.load(scenarioA()), {
+      key: 'open-sec-audit',
+      autonomy: 'L2',
+    });
+    const incidentId = opened.result.incidentId as string;
+
+    const incidentsCtrl = new IncidentsController(
+      h.store,
+      catalog,
+      undefined as never,
+      clock,
+      h.gateway,
+      { mode: 'rules', describe: () => ({ adapter: 'rules' }) } as never,
+      repo,
+      tokens,
+    );
+    const agentCtrl = new AgentController(
+      h.store,
+      catalog,
+      clock,
+      {
+        mode: 'rules',
+        describe: () => ({ adapter: 'rules' }),
+        infer: async () => ({ summary: 'test', confidence: 0.8, recommendedStep: 1 }),
+      } as never,
+      { record: async () => undefined, summary: async () => ({}) } as never,
+      repo,
+      tokens,
+    );
+    const catalogCtrl = new CatalogController(catalog, repo, tokens);
+    const telemetryCtrl = new TelemetryController(
+      { load: async () => ({ source: 'sim', digest: 'd', evidence: [], observations: [] }) } as never,
+      h.store,
+      catalog,
+      repo,
+      tokens,
+    );
+
+    const prevAllowHeader = process.env.ALLOW_HEADER_AUTH;
+    delete process.env.ALLOW_HEADER_AUTH;
+    try {
+      // 1. Unauthenticated X-Operator-Role spoofing must return 401 across all controllers.
+      await expect(
+        incidentsCtrl.command(
+          incidentId,
+          'plan-decision',
+          { 'x-operator-role': 'SRE', 'idempotency-key': 'spoof-1' },
+          { decision: 'approve' },
+        ),
+      ).rejects.toMatchObject({ status: 401 });
+
+      await expect(
+        agentCtrl.run({ 'x-operator-role': 'SRE' }, { incidentId }),
+      ).rejects.toMatchObject({ status: 401 });
+
+      await expect(
+        agentCtrl.takeover(incidentId, { 'x-operator-role': 'SRE' }, { takenOver: true }),
+      ).rejects.toMatchObject({ status: 401 });
+
+      await expect(
+        agentCtrl.toggleKillSwitch({ 'x-operator-role': 'SRE' }, { active: true }),
+      ).rejects.toMatchObject({ status: 401 });
+
+      await expect(
+        agentCtrl.checkApprovalTimeout(incidentId, { 'x-operator-role': 'SRE' }, {}),
+      ).rejects.toMatchObject({ status: 401 });
+
+      await expect(
+        agentCtrl.createCorrection(
+          { 'x-operator-role': 'SRE' },
+          {
+            incidentId,
+            service: 'ledger-service',
+            wrongCause: 'w',
+            correctedObject: 'DestinationRule/ledger-service',
+            correctedField: 'maxConnections',
+            note: 'n',
+          },
+        ),
+      ).rejects.toMatchObject({ status: 401 });
+
+      await expect(
+        catalogCtrl.update('ledger-service', { 'x-operator-role': 'SRE' }, { objective: 0.99 }),
+      ).rejects.toMatchObject({ status: 401 });
+
+      await expect(
+        telemetryCtrl.load({ 'x-operator-role': 'SRE' }, { path: 'simulated/demo-A.json' }),
+      ).rejects.toMatchObject({ status: 401 });
+
+      // 2. Even with ALLOW_HEADER_AUTH=true, completely anonymous calls (no role header) reject with 401.
+      process.env.ALLOW_HEADER_AUTH = 'true';
+      await expect(
+        agentCtrl.toggleKillSwitch({}, { active: true }),
+      ).rejects.toMatchObject({ status: 401 });
+      delete process.env.ALLOW_HEADER_AUTH;
+
+      // 3. Authenticated RBAC checks on newly guarded endpoints
+      await expect(
+        agentCtrl.takeover(
+          incidentId,
+          { authorization: `Bearer ${managerLogin.accessToken}` },
+          { takenOver: true },
+        ),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+
+      await expect(
+        agentCtrl.takeover(
+          incidentId,
+          { authorization: `Bearer ${ledgerOwnerLogin.accessToken}` },
+          { takenOver: true },
+        ),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+
+      await expect(
+        agentCtrl.checkApprovalTimeout(
+          incidentId,
+          { authorization: `Bearer ${paymentsOwnerLogin.accessToken}` },
+          { timeoutMinutes: 10 },
+        ),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+
+      await expect(
+        agentCtrl.createCorrection(
+          { authorization: `Bearer ${managerLogin.accessToken}` },
+          {
+            incidentId,
+            service: 'ledger-service',
+            wrongCause: 'w',
+            correctedObject: 'DestinationRule/ledger-service',
+            correctedField: 'maxConnections',
+            note: 'n',
+          },
+        ),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+
+      await expect(
+        catalogCtrl.update(
+          'ledger-service',
+          { authorization: `Bearer ${paymentsOwnerLogin.accessToken}` },
+          { objective: 0.99 },
+        ),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+
+      const sloUpdated = await catalogCtrl.update(
+        'ledger-service',
+        { authorization: `Bearer ${ledgerOwnerLogin.accessToken}` },
+        { objective: 0.995 },
+      );
+      expect(sloUpdated).toEqual({ service: 'ledger-service', objective: 0.995 });
+
+      await expect(
+        telemetryCtrl.load(
+          { authorization: `Bearer ${managerLogin.accessToken}` },
+          { path: 'simulated/demo-A.json' },
+        ),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+
+      // 4. HmacTokenService rejects non-HS256 alg and uses ephemeral secret when unset.
+      const [, payloadB64, sigB64] = sreLogin.accessToken.split('.');
+      const noneAlgHdr = Buffer.from(JSON.stringify({ alg: 'none', typ: 'JWT' })).toString('base64url');
+      expect(tokens.verify(`${noneAlgHdr}.${payloadB64}.${sigB64}`)).toBeNull();
+
+      const ephA = new HmacTokenService(undefined);
+      const ephB = new HmacTokenService(undefined);
+      const ephToken = ephA.sign({
+        sub: sreLogin.user.id,
+        email: sreLogin.user.email,
+        role: UserRole.SRE,
+        teamId: Team.PLATFORM,
+      });
+      expect(ephA.verify(ephToken)?.sub).toBe(sreLogin.user.id);
+      expect(ephB.verify(ephToken)).toBeNull();
+
+      // 5. Logout revokes token immediately.
+      authCtrl.logout({ authorization: `Bearer ${sreLogin.accessToken}` });
+      await expect(
+        authCtrl.me({ authorization: `Bearer ${sreLogin.accessToken}` }),
+      ).rejects.toMatchObject({ status: 401 });
+      await expect(
+        agentCtrl.toggleKillSwitch(
+          { authorization: `Bearer ${sreLogin.accessToken}` },
+          { active: true },
+        ),
+      ).rejects.toMatchObject({ status: 401 });
+    } finally {
+      if (prevAllowHeader === undefined) delete process.env.ALLOW_HEADER_AUTH;
+      else process.env.ALLOW_HEADER_AUTH = prevAllowHeader;
+    }
   });
 });

@@ -6,6 +6,7 @@ import {
   HttpCode,
   HttpException,
   Inject,
+  Optional,
   Param,
   Patch,
   Post,
@@ -47,7 +48,7 @@ import {
 import { attributionCatalog, resolveSloPolicy } from '../catalog-policy.js';
 import {
   type HttpHeaders,
-  resolveRequestIdentity,
+  requireMutatingIdentity,
   type RequestIdentity,
 } from '../auth-context.js';
 import { evidenceLink } from './attribution.controller.js';
@@ -106,8 +107,8 @@ export class IncidentsController {
     @Inject(TOKENS.remediation)
     private readonly gateway: RemediationGateway,
     @Inject(TOKENS.reasoning) private readonly reasoning: Reasoning,
-    @Inject(TOKENS.users) private readonly users: UserRepository,
-    @Inject(TOKENS.tokens) private readonly tokens: TokenService,
+    @Optional() @Inject(TOKENS.users) private readonly users?: UserRepository,
+    @Optional() @Inject(TOKENS.tokens) private readonly tokens?: TokenService,
   ) {}
 
   private deps() {
@@ -133,7 +134,7 @@ export class IncidentsController {
     @Res({ passthrough: true }) res: Response,
   ) {
     const recovery = recoveryConfig();
-    const identity = await resolveRequestIdentity(
+    const identity = await requireMutatingIdentity(
       headers,
       this.users,
       this.tokens,
@@ -227,7 +228,7 @@ export class IncidentsController {
       body && typeof body === 'object' && !Array.isArray(body)
         ? (body as Record<string, unknown>)
         : {};
-    const identity = await resolveRequestIdentity(
+    const identity = await requireMutatingIdentity(
       headers,
       this.users,
       this.tokens,
@@ -284,7 +285,7 @@ export class IncidentsController {
     @Headers() headers: H,
     @Body() body: unknown,
   ) {
-    const identity = await resolveRequestIdentity(
+    const identity = await requireMutatingIdentity(
       headers,
       this.users,
       this.tokens,
@@ -304,7 +305,7 @@ export class IncidentsController {
     @Body() body: unknown,
   ) {
     const recovery = recoveryConfig();
-    const identity = await resolveRequestIdentity(
+    const identity = await requireMutatingIdentity(
       headers,
       this.users,
       this.tokens,
@@ -337,7 +338,7 @@ export class IncidentsController {
         },
         404,
       );
-    const identity = await resolveRequestIdentity(
+    const identity = await requireMutatingIdentity(
       headers,
       this.users,
       this.tokens,

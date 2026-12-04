@@ -126,17 +126,42 @@ export async function loginWithBackend(
   return parsed as unknown as LoginApiResponse;
 }
 
+export type CurrentUserLookup =
+  | { status: "ok"; user: AuthUserDto }
+  | { status: "unauthorized" }
+  | { status: "unreachable" };
+
 export async function fetchCurrentUser(
   accessToken: string,
-): Promise<AuthUserDto | null> {
+): Promise<CurrentUserLookup> {
   try {
     const res = await fetch("/api/ops/auth/me", {
       headers: { Authorization: `Bearer ${accessToken}` },
       cache: "no-store",
     });
-    if (!res.ok) return null;
-    return (await res.json()) as AuthUserDto;
+    if (res.status === 401 || res.status === 403) {
+      return { status: "unauthorized" };
+    }
+    if (!res.ok) {
+      return { status: "unreachable" };
+    }
+    return { status: "ok", user: (await res.json()) as AuthUserDto };
   } catch {
-    return null;
+    return { status: "unreachable" };
+  }
+}
+
+export async function logoutWithBackend(
+  accessToken?: string | null,
+): Promise<void> {
+  if (!accessToken) return;
+  try {
+    await fetch("/api/ops/auth/logout", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${accessToken}` },
+      cache: "no-store",
+    });
+  } catch {
+    // Best-effort revocation when backend is reachable.
   }
 }

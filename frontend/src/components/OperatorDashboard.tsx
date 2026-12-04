@@ -27,7 +27,11 @@ import type {
   ServiceRecord,
 } from "@/lib/types";
 import { AttributionBlastPanel } from "./AttributionBlastPanel";
-import { clearStoredSession, readStoredSession } from "@/lib/auth";
+import {
+  clearStoredSession,
+  logoutWithBackend,
+  readStoredSession,
+} from "@/lib/auth";
 import { LiveIncidentPanel } from "./LiveIncidentPanel";
 import { RemediationSafetyPanel } from "./RemediationSafetyPanel";
 import { SloBurnPanel } from "./SloBurnPanel";
@@ -430,7 +434,9 @@ export function OperatorDashboard() {
     setToast("Incident closed by human operator (RESOLVED).");
   }
 
-  function handleSignOut() {
+  async function handleSignOut() {
+    const token = readStoredSession()?.accessToken;
+    await logoutWithBackend(token);
     clearStoredSession();
     router.replace("/login");
   }
@@ -478,7 +484,7 @@ export function OperatorDashboard() {
         operatorName={operatorName}
         operatorTeamId={operatorTeamId}
         sessionAuthenticated={sessionAuthenticated}
-        onSignOut={handleSignOut}
+        onSignOut={() => void handleSignOut()}
       />
 
       <main className="mx-auto max-w-[1600px] space-y-4 px-4 py-4 pb-12">

@@ -20,6 +20,7 @@ import {
 } from '../../../../domain/use-cases/auth.js';
 import {
   type HttpHeaders,
+  extractBearerToken,
   requireAuthenticatedIdentity,
 } from '../auth-context.js';
 
@@ -87,7 +88,11 @@ export class AuthController {
 
   @Post('logout')
   @HttpCode(200)
-  logout() {
+  logout(@Headers() headers: HttpHeaders) {
+    const token = extractBearerToken(headers);
+    if (token) {
+      this.tokens.revoke(token);
+    }
     return { ok: true };
   }
 }
