@@ -11,4 +11,5 @@ export const TOKENS = {
   changes: Symbol('ChangeEventQuery'),
   remediation: Symbol('RemediationGateway'),
   reasoning: Symbol('ReasoningPort'),
+  observability: Symbol('SelfObservability'),
 } as const;

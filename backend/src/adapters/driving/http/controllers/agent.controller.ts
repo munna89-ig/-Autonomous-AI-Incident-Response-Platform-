@@ -15,6 +15,7 @@ import type { Evidence } from '../../../../domain/entities/observation.entity.js
 import type { AuditStore } from '../../../../domain/ports/driven/audit-store.port.js';
 import type { CatalogQuery } from '../../../../domain/ports/driven/catalog-query.port.js';
 import type { Clock } from '../../../../domain/ports/driven/clock.port.js';
+import type { SelfObservabilityPort } from '../../../../domain/ports/driven/observability.port.js';
 import type { Reasoning } from '../../../../domain/ports/driven/reasoning.port.js';
 import { TOKENS } from '../../../../domain/ports/tokens.js';
 import {
@@ -43,6 +44,8 @@ export class AgentController {
     @Inject(TOKENS.catalog) private readonly catalog: CatalogQuery,
     @Inject(TOKENS.clock) private readonly clock: Clock,
     @Inject(TOKENS.reasoning) private readonly reasoning: Reasoning,
+    @Inject(TOKENS.observability)
+    private readonly meta: SelfObservabilityPort,
   ) {}
 
   @Get('status') async status() {
@@ -99,7 +102,8 @@ export class AgentController {
         ? (body.adapter as 'rules' | 'llm' | 'fault')
         : undefined;
     const adapter = buildReasoningAdapter(requestedAdapter);
-    return runAgentAndPersist(
+    const startMs = Date.now();
+    const out = await runAgentAndPersist(
       { store: this.store, clock: this.clock, reasoning: adapter },
       {
         incidentId,
@@ -118,6 +122,40 @@ export class AgentController {
             : undefined,
       },
     );
+    const endMs = Date.now();
+    this.meta.recordSpan({
+      kind: 'stage',
+      name: 'AgentLoop',
+      status: out.outcome === 'COMPLETED' ? 'OK' : 'ERROR',
+      durationMs: Math.max(1, endMs - startMs),
+      startedAt: new Date(startMs).toISOString(),
+      endedAt: new Date(endMs).toISOString(),
+      attributes: {
+        runId: out.runId,
+        outcome: out.outcome,
+        steps: out.trajectory.length,
+        adapter: out.adapter.adapter,
+      },
+    });
+    for (const s of out.trajectory) {
+      this.meta.recordSpan({
+        kind: 'tool',
+        name: s.tool,
+        status: s.blocked ? 'ERROR' : 'OK',
+        durationMs: Math.max(1, s.durationMs),
+        startedAt: s.timestamp,
+        endedAt: s.timestamp,
+        attributes: { step: s.step, phase: s.phase, blocked: s.blocked },
+      });
+    }
+    this.meta.recordLlmCall({
+      durationMs: Math.max(1, endMs - startMs),
+      tokens: out.budget.tokens,
+      fallback: Boolean(out.adapter.fallbackActive),
+      ok: out.outcome === 'COMPLETED',
+      model: out.adapter.model ?? out.adapter.adapter,
+    });
+    return out;
   }
 
   @Get('trajectories/:runId') async trajectory(@Param('runId') runId: string) {

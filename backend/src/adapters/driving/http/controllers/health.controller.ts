@@ -12,6 +12,9 @@ export class HealthController {
   @Get('healthz') health() {
     return { status: 'alive' };
   }
+  @Get('health') healthAlias() {
+    return { status: 'alive' };
+  }
   @Get('readyz') async ready() {
     let ready = false;
     try {
@@ -24,5 +27,8 @@ export class HealthController {
         'Database or worker heartbeat unavailable',
       );
     return { status: 'ready' };
+  }
+  @Get('ready') readyAlias() {
+    return this.ready();
   }
 }

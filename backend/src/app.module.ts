@@ -12,10 +12,17 @@ import { CorrelationController } from './adapters/driving/http/controllers/corre
 import { AttributionController } from './adapters/driving/http/controllers/attribution.controller.js';
 import { IncidentsController } from './adapters/driving/http/controllers/incidents.controller.js';
 import { AgentController } from './adapters/driving/http/controllers/agent.controller.js';
+import { MetaController } from './adapters/driving/http/controllers/meta.controller.js';
 import { TelemetryModule } from './telemetry.module.js';
 import { ReasoningModule } from './reasoning.module.js';
+import { ObservabilityModule } from './observability.module.js';
 @Module({
-  imports: [PersistenceModule, TelemetryModule, ReasoningModule],
+  imports: [
+    PersistenceModule,
+    TelemetryModule,
+    ReasoningModule,
+    ObservabilityModule,
+  ],
   controllers: [
     AppController,
     HealthController,
@@ -27,6 +34,7 @@ import { ReasoningModule } from './reasoning.module.js';
     AttributionController,
     IncidentsController,
     AgentController,
+    MetaController,
   ],
   providers: [AppService],
 })
