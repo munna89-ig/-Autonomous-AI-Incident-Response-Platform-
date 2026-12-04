@@ -52,6 +52,99 @@ export interface AuthenticatedUser {
   isActive: boolean;
 }
 
+export interface CreateUserRecord {
+  id: string;
+  fullName: string;
+  email: string;
+  passwordHash: string;
+  role: UserRole;
+  teamId: Team | null;
+  avatarUrl: string | null;
+  isActive: boolean;
+  lastLoginAt: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface PasswordResetTokenRecord {
+  id: string;
+  userId: string;
+  tokenHash: string;
+  expiresAt: Date;
+  usedAt: Date | null;
+  createdAt: Date;
+}
+
+export const TEAM_LABELS: Record<Team, string> = {
+  [Team.PLATFORM]: 'Platform Engineering',
+  [Team.PAYMENTS]: 'Payments Team',
+  [Team.LEDGER]: 'Ledger Team',
+  [Team.SETTLEMENT]: 'Settlement Team',
+  [Team.RISK]: 'Risk Team',
+};
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+export function normalizeEmail(email: string): string {
+  return email.trim().toLowerCase();
+}
+
+export function isValidEmail(email: string): boolean {
+  const normalized = normalizeEmail(email);
+  return normalized.length <= 254 && EMAIL_PATTERN.test(normalized);
+}
+
+export function validatePasswordStrength(password: string): string | null {
+  if (typeof password !== 'string' || password.length < 8) {
+    return 'Password must be at least 8 characters long';
+  }
+  if (password.length > 128) {
+    return 'Password must be at most 128 characters long';
+  }
+  if (!/[A-Z]/.test(password)) {
+    return 'Password must include at least one uppercase letter';
+  }
+  if (!/[a-z]/.test(password)) {
+    return 'Password must include at least one lowercase letter';
+  }
+  if (!/[0-9]/.test(password)) {
+    return 'Password must include at least one number';
+  }
+  if (!/[^A-Za-z0-9]/.test(password)) {
+    return 'Password must include at least one special character';
+  }
+  return null;
+}
+
+export function normalizeAvatarUrl(
+  value: string | null | undefined,
+): { ok: true; value: string | null } | { ok: false; reason: string } {
+  if (value === undefined || value === null) {
+    return { ok: true, value: null };
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return { ok: true, value: null };
+  }
+  if (trimmed.length > 500) {
+    return { ok: false, reason: 'Avatar URL must be at most 500 characters' };
+  }
+  if (!/^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(trimmed)) {
+    return {
+      ok: false,
+      reason: 'Avatar URL must be a valid http:// or https:// URL',
+    };
+  }
+  return { ok: true, value: trimmed };
+}
+
+export function maskEmailAddress(email: string): string {
+  const [local, domain] = email.split('@');
+  if (!local || !domain) return '***';
+  const visible = local.length <= 2 ? local.slice(0, 1) : local.slice(0, 2);
+  return `${visible}***@${domain}`;
+}
+
 export const USER_ROLES: readonly UserRole[] = [
   UserRole.SRE,
   UserRole.PLATFORM_ENGINEER,

@@ -239,7 +239,7 @@ export function TopControlBar({
           </button>
 
           <Link
-            href="/login"
+            href="/login?switch=1"
             title={
               operatorEmail
                 ? `Signed in as ${operatorName ?? operatorEmail}${operatorTeamId ? ` (${operatorTeamId})` : ""} — switch operator`

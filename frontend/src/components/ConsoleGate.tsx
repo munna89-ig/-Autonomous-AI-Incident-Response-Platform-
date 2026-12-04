@@ -48,6 +48,7 @@ export function ConsoleGate() {
             backendRole: result.user.role,
             userId: result.user.id,
             teamId: result.user.teamId,
+            avatarUrl: result.user.avatarUrl,
           },
           remember,
         );

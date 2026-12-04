@@ -10,3 +10,15 @@ export interface NotificationPort {
 export interface AlertMailerPort {
   send(alert: EmailAlert): Promise<void>;
 }
+
+export interface MailMessage {
+  to: string;
+  subject: string;
+  text: string;
+  html?: string;
+}
+
+/** Sends transactional emails (password resets, onboarding, security notices) to a specific recipient. */
+export interface TransactionalMailerPort {
+  sendMail(message: MailMessage): Promise<void>;
+}

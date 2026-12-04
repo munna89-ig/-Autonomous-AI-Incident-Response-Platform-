@@ -7,37 +7,179 @@ import {
   HttpCode,
   HttpException,
   Inject,
+  Optional,
   Post,
+  Query,
 } from '@nestjs/common';
-import type { PasswordHasher, TokenService } from '../../../../domain/ports/driven/auth-tokens.port.js';
+import { ROLE_PERMISSIONS } from '../../../../domain/auth/rbac.js';
+import {
+  TEAMS,
+  TEAM_LABELS,
+  USER_ROLES,
+  UserRole,
+  normalizeEmail,
+  toOperatorRole,
+} from '../../../../domain/entities/user.entity.js';
+import type {
+  AuthCryptoPort,
+  PasswordHasher,
+  TokenService,
+} from '../../../../domain/ports/driven/auth-tokens.port.js';
 import type { Clock } from '../../../../domain/ports/driven/clock.port.js';
-import type { UserRepository } from '../../../../domain/ports/driven/user-repository.port.js';
+import type { TransactionalMailerPort } from '../../../../domain/ports/driven/notification.port.js';
+import type {
+  PasswordResetRepository,
+  UserRepository,
+} from '../../../../domain/ports/driven/user-repository.port.js';
 import { TOKENS } from '../../../../domain/ports/tokens.js';
 import {
   AuthError,
   getCurrentUserProfile,
   loginWithEmailPassword,
+  registerUser,
+  requestPasswordReset,
+  resetPasswordWithToken,
+  verifyPasswordResetToken,
 } from '../../../../domain/use-cases/auth.js';
+import { NodeAuthCrypto } from '../../../driven/auth/node-crypto.adapter.js';
 import {
   type HttpHeaders,
   extractBearerToken,
   requireAuthenticatedIdentity,
 } from '../auth-context.js';
 
+const RESET_WINDOW_MS = 15 * 60 * 1000;
+const RESET_MAX_REQUESTS = 5;
+
+function resolveFrontendBaseUrl(): string {
+  const configured =
+    process.env.FRONTEND_URL ??
+    process.env.APP_URL ??
+    'http://localhost:3001';
+  return configured.trim().replace(/\/+$/, '');
+}
+
+function rethrowAuthError(err: unknown): never {
+  if (err instanceof AuthError) {
+    throw new HttpException(
+      { error: err.error, message: err.message },
+      err.status,
+    );
+  }
+  throw err;
+}
+
 @Controller('auth')
 export class AuthController {
+  private readonly crypto: AuthCryptoPort;
+  private readonly resetRateBuckets = new Map<string, number[]>();
+
   constructor(
     @Inject(TOKENS.users) private readonly users: UserRepository,
     @Inject(TOKENS.hasher) private readonly hasher: PasswordHasher,
     @Inject(TOKENS.tokens) private readonly tokens: TokenService,
     @Inject(TOKENS.clock) private readonly clock: Clock,
-  ) {}
+    @Optional()
+    @Inject(TOKENS.passwordResets)
+    private readonly passwordResets?: PasswordResetRepository,
+    @Optional()
+    @Inject(TOKENS.authCrypto)
+    authCrypto?: AuthCryptoPort,
+    @Optional()
+    @Inject(TOKENS.mailer)
+    private readonly mailer?: TransactionalMailerPort,
+  ) {
+    this.crypto = authCrypto ?? new NodeAuthCrypto();
+  }
+
+  private enforceResetRateLimit(email: string, nowMs: number): void {
+    const key = normalizeEmail(email);
+    if (!key) return;
+    const cutoff = nowMs - RESET_WINDOW_MS;
+    const timestamps = (this.resetRateBuckets.get(key) ?? []).filter(
+      (ts) => ts > cutoff,
+    );
+    if (timestamps.length >= RESET_MAX_REQUESTS) {
+      throw new HttpException(
+        {
+          error: 'TOO_MANY_REQUESTS',
+          message:
+            'Too many password reset requests for this email. Please wait a few minutes before trying again.',
+        },
+        429,
+      );
+    }
+    timestamps.push(nowMs);
+    this.resetRateBuckets.set(key, timestamps);
+  }
+
+  @Get('metadata')
+  metadata() {
+    return {
+      roles: USER_ROLES.map((role) => ({
+        value: role,
+        label: toOperatorRole(role),
+        requiresTeam: role === UserRole.SERVICE_OWNER,
+        permissions: [...ROLE_PERMISSIONS[role]],
+      })),
+      teams: TEAMS.map((id) => ({
+        id,
+        name: TEAM_LABELS[id],
+      })),
+    };
+  }
+
+  @Post('signup')
+  @HttpCode(201)
+  async signup(@Body() body: Record<string, unknown> | undefined) {
+    const fullName = typeof body?.fullName === 'string' ? body.fullName : '';
+    const email = typeof body?.email === 'string' ? body.email : '';
+    const password = typeof body?.password === 'string' ? body.password : '';
+    const role = typeof body?.role === 'string' ? body.role : '';
+    const teamId =
+      typeof body?.teamId === 'string' || body?.teamId === null
+        ? body.teamId
+        : undefined;
+    const avatarUrl =
+      typeof body?.avatarUrl === 'string' || body?.avatarUrl === null
+        ? body.avatarUrl
+        : undefined;
+    const rememberMe =
+      typeof body?.rememberMe === 'boolean' ? body.rememberMe : true;
+
+    try {
+      return await registerUser(
+        {
+          users: this.users,
+          hasher: this.hasher,
+          tokens: this.tokens,
+          crypto: this.crypto,
+          mailer: this.mailer,
+          now: () => this.clock.now(),
+          appBaseUrl: resolveFrontendBaseUrl(),
+        },
+        {
+          fullName,
+          email,
+          password,
+          role,
+          teamId,
+          avatarUrl,
+          rememberMe,
+        },
+      );
+    } catch (err) {
+      rethrowAuthError(err);
+    }
+  }
 
   @Post('login')
   @HttpCode(200)
   async login(@Body() body: Record<string, unknown> | undefined) {
     const email = typeof body?.email === 'string' ? body.email : '';
     const password = typeof body?.password === 'string' ? body.password : '';
+    const rememberMe =
+      typeof body?.rememberMe === 'boolean' ? body.rememberMe : undefined;
     if (!email.trim() || !password) {
       throw new BadRequestException('Email and password are required');
     }
@@ -51,15 +193,96 @@ export class AuthController {
         },
         email,
         password,
+        rememberMe !== undefined ? { rememberMe } : undefined,
       );
     } catch (err) {
-      if (err instanceof AuthError) {
-        throw new HttpException(
-          { error: err.error, message: err.message },
-          err.status,
-        );
-      }
-      throw err;
+      rethrowAuthError(err);
+    }
+  }
+
+  @Post('forgot-password')
+  @HttpCode(200)
+  async forgotPassword(@Body() body: Record<string, unknown> | undefined) {
+    const email = typeof body?.email === 'string' ? body.email : '';
+    if (!email.trim()) {
+      throw new BadRequestException('Email address is required');
+    }
+    if (!this.passwordResets) {
+      throw new HttpException(
+        {
+          error: 'SERVICE_UNAVAILABLE',
+          message: 'Password reset service is not initialized',
+        },
+        503,
+      );
+    }
+    this.enforceResetRateLimit(email, this.clock.now().getTime());
+    try {
+      return await requestPasswordReset(
+        {
+          users: this.users,
+          passwordResets: this.passwordResets,
+          crypto: this.crypto,
+          mailer: this.mailer,
+          now: () => this.clock.now(),
+          appBaseUrl: resolveFrontendBaseUrl(),
+        },
+        email,
+      );
+    } catch (err) {
+      rethrowAuthError(err);
+    }
+  }
+
+  @Get('reset-password/verify')
+  async verifyResetToken(@Query('token') token: string | undefined) {
+    if (!this.passwordResets) {
+      return { valid: false };
+    }
+    return verifyPasswordResetToken(
+      {
+        users: this.users,
+        passwordResets: this.passwordResets,
+        crypto: this.crypto,
+        now: () => this.clock.now(),
+      },
+      token ?? '',
+    );
+  }
+
+  @Post('reset-password')
+  @HttpCode(200)
+  async resetPassword(@Body() body: Record<string, unknown> | undefined) {
+    const token = typeof body?.token === 'string' ? body.token : '';
+    const password = typeof body?.password === 'string' ? body.password : '';
+    if (!token.trim() || !password) {
+      throw new BadRequestException('Reset token and new password are required');
+    }
+    if (!this.passwordResets) {
+      throw new HttpException(
+        {
+          error: 'SERVICE_UNAVAILABLE',
+          message: 'Password reset service is not initialized',
+        },
+        503,
+      );
+    }
+    try {
+      return await resetPasswordWithToken(
+        {
+          users: this.users,
+          passwordResets: this.passwordResets,
+          hasher: this.hasher,
+          crypto: this.crypto,
+          mailer: this.mailer,
+          now: () => this.clock.now(),
+          appBaseUrl: resolveFrontendBaseUrl(),
+        },
+        token,
+        password,
+      );
+    } catch (err) {
+      rethrowAuthError(err);
     }
   }
 
@@ -76,13 +299,7 @@ export class AuthController {
         identity.user.id,
       );
     } catch (err) {
-      if (err instanceof AuthError) {
-        throw new HttpException(
-          { error: err.error, message: err.message },
-          err.status,
-        );
-      }
-      throw err;
+      rethrowAuthError(err);
     }
   }
 

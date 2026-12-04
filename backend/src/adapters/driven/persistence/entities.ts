@@ -118,3 +118,24 @@ export const UserRow = new EntitySchema<{
     updatedAt: { name: 'updated_at', type: 'timestamptz', updateDate: true },
   },
 });
+
+export const PasswordResetTokenRow = new EntitySchema<{
+  id: string;
+  userId: string;
+  tokenHash: string;
+  expiresAt: Date;
+  usedAt: Date | null;
+  createdAt: Date;
+}>({
+  name: 'PasswordResetToken',
+  tableName: 'password_reset_tokens',
+  schema,
+  columns: {
+    id: { type: 'uuid', primary: true },
+    userId: { name: 'user_id', type: 'uuid' },
+    tokenHash: { name: 'token_hash', type: 'text' },
+    expiresAt: { name: 'expires_at', type: 'timestamptz' },
+    usedAt: { name: 'used_at', type: 'timestamptz', nullable: true },
+    createdAt: { name: 'created_at', type: 'timestamptz', createDate: true },
+  },
+});
