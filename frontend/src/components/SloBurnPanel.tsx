@@ -7,6 +7,7 @@ import {
   computeBudgetRemainingPct,
   computeBurnLadder,
 } from "@/lib/scenarios";
+import type { LiveSloEvaluation } from "@/lib/api";
 import type { ScenarioDataset, ServiceRecord } from "@/lib/types";
 import { EvidenceBadge } from "./EvidenceBadge";
 
@@ -15,7 +16,10 @@ interface SloBurnPanelProps {
   services: ServiceRecord[];
   sloTarget: number;
   backendLive: boolean;
+  savingService: string | null;
+  liveEval: LiveSloEvaluation | null;
   onChangeSloTarget: (target: number) => void;
+  onChangeServiceSlo: (serviceId: string, target: number) => void;
 }
 
 export function SloBurnPanel({
@@ -23,7 +27,10 @@ export function SloBurnPanel({
   services,
   sloTarget,
   backendLive,
+  savingService,
+  liveEval,
   onChangeSloTarget,
+  onChangeServiceSlo,
 }: SloBurnPanelProps) {
   const [exportModal, setExportModal] = useState<{
     format: "openslo" | "prometheus";
@@ -208,9 +215,19 @@ export function SloBurnPanel({
       </div>
 
       {/* Assumption banner */}
-      <p className="rounded-lg border border-zinc-800/80 bg-zinc-950/50 px-3 py-1.5 font-mono text-[11px] text-zinc-400">
-        Window note: {scenario.windowAssumption}
-      </p>
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-zinc-800/80 bg-zinc-950/50 px-3 py-1.5 font-mono text-[11px] text-zinc-400">
+        <span>
+          Window note:{" "}
+          {liveEval?.assumptions?.[1] ?? scenario.windowAssumption}
+        </span>
+        {liveEval?.requestPath && (
+          <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] text-emerald-300">
+            LIVE /slo/evaluate: {liveEval.status} • burn{" "}
+            {liveEval.requestPath.burnRate.toFixed(1)}× @{" "}
+            {(liveEval.objective * 100).toFixed(1)}%
+          </span>
+        )}
+      </div>
 
       {/* 4-Tier Burn Ladder + Exclusions side-by-side */}
       <div className="grid gap-4 lg:grid-cols-2">
@@ -345,7 +362,20 @@ export function SloBurnPanel({
                     </span>
                   </td>
                   <td className="py-1.5 pr-3">
-                    {(svc.objective * 100).toFixed(1)}%
+                    <select
+                      aria-label={`SLO target for ${svc.id}`}
+                      value={String(svc.objective)}
+                      disabled={savingService === svc.id}
+                      onChange={(e) =>
+                        onChangeServiceSlo(svc.id, Number(e.target.value))
+                      }
+                      className="rounded border border-zinc-700 bg-zinc-900 px-1.5 py-0.5 font-mono text-[11px] text-emerald-300 focus:border-emerald-400 focus:outline-none cursor-pointer disabled:opacity-50"
+                    >
+                      <option value="0.999">99.9%</option>
+                      <option value="0.995">99.5%</option>
+                      <option value="0.99">99.0%</option>
+                      <option value="0.95">95.0%</option>
+                    </select>
                   </td>
                   <td
                     className={`py-1.5 pr-3 font-semibold ${

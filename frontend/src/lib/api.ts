@@ -6,15 +6,49 @@ export interface BackendServiceRow {
   id: string;
   team: string;
   on_edge_path: boolean;
-  initial_target: number;
-  target_override: number | null;
 }
 
 export interface BackendSloRow {
   service: string;
-  effectiveTarget: number;
-  yamlTarget: number;
-  overrideTarget: number | null;
+  objective: number;
+  scope: "edge-path" | "internal";
+  windowDays: number;
+  measurementPoint: string;
+}
+
+export interface LiveSloEvaluation {
+  stream: string;
+  service: string;
+  objective: number;
+  status: string;
+  assumptions: string[];
+  requestPath?: {
+    total: number;
+    bad: number;
+    good: number;
+    sli: number;
+    errorRate: number;
+    burnRate: number;
+    exclusions?: {
+      rule: string;
+      label: string;
+      removed: number;
+      explanation: string;
+      sliWithoutThisExclusion: number;
+    }[];
+    ladder?: {
+      firing: boolean;
+      tiers: {
+        tier: number;
+        longMinutes: number;
+        shortMinutes: number;
+        threshold: number;
+        long: { burnRate: number };
+        short: { burnRate: number };
+        firing?: boolean;
+      }[];
+    };
+  };
 }
 
 export interface BackendHistoryEvent {
@@ -114,6 +148,15 @@ export async function loadFixturePath(
     method: "POST",
     body: JSON.stringify({ path }),
   });
+}
+
+export async function evaluateSloStream(
+  stream: string,
+  service = "gateway-edge",
+): Promise<LiveSloEvaluation> {
+  return fetchJson<LiveSloEvaluation>(
+    `/slo/evaluate?stream=${encodeURIComponent(stream)}&service=${encodeURIComponent(service)}`,
+  );
 }
 
 export async function exportSloYaml(

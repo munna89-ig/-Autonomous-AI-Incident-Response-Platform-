@@ -3,13 +3,16 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   checkBackendHealth,
+  evaluateSloStream,
   formatBst,
   getAuditHistory,
   getServices,
+  getSlos,
   loadFixturePath,
   updateServiceSlo,
+  type LiveSloEvaluation,
 } from "@/lib/api";
-import { SCENARIOS } from "@/lib/scenarios";
+import { computeBudgetRemainingPct, SCENARIOS } from "@/lib/scenarios";
 import type {
   AuditEventItem,
   AutonomyLevel,
@@ -47,6 +50,9 @@ export function OperatorDashboard() {
   const [servicesOverride, setServicesOverride] = useState<
     Record<string, Partial<ServiceRecord>>
   >({});
+  const [savingService, setSavingService] = useState<string | null>(null);
+  const [activeStream, setActiveStream] = useState<string | null>(null);
+  const [liveEval, setLiveEval] = useState<LiveSloEvaluation | null>(null);
   const [lifecycle, setLifecycle] = useState<IncidentStatus>(
     scenario.lifecycle,
   );
@@ -87,10 +93,11 @@ export function OperatorDashboard() {
     setHealth(h);
     if (h.alive) {
       try {
-        const rows = await getServices();
+        const [rows, slos] = await Promise.all([getServices(), getSlos()]);
+        const sloByService = new Map(slos.map((s) => [s.service, s.objective]));
         const patch: Record<string, Partial<ServiceRecord>> = {};
         for (const row of rows) {
-          const effective = Number(row.target_override ?? row.initial_target);
+          const effective = sloByService.get(row.id) ?? 0.999;
           patch[row.id] = {
             team: row.team,
             onEdgePath: row.on_edge_path,
@@ -102,7 +109,7 @@ export function OperatorDashboard() {
         }
         setServicesOverride(patch);
       } catch {
-        // Keep scenario defaults if /services is unavailable.
+        // Keep scenario defaults if /services or /slo is unavailable.
       }
     }
   }, []);
@@ -163,39 +170,62 @@ export function OperatorDashboard() {
     );
   }
 
-  async function handleChangeSloTarget(target: number) {
-    setSloTarget(target);
+  async function handleChangeServiceSlo(serviceId: string, target: number) {
+    setSavingService(serviceId);
+    if (serviceId === "gateway-edge") {
+      setSloTarget(target);
+    }
     setServicesOverride((prev) => ({
       ...prev,
-      "gateway-edge": { ...(prev["gateway-edge"] ?? {}), objective: target },
+      [serviceId]: { ...(prev[serviceId] ?? {}), objective: target },
     }));
-    if (health.alive) {
-      try {
-        await updateServiceSlo("gateway-edge", target);
-        pushAudit(
-          "slo.objective_updated",
-          `Persisted gateway-edge SLO override to ${(target * 100).toFixed(1)}% via PATCH /slo/gateway-edge; burn rates recomputed without re-ingesting.`,
-          "measured",
-        );
-        setToast(
-          `Updated live gateway-edge SLO to ${(target * 100).toFixed(1)}%`,
-        );
-        return;
-      } catch {
-        // Fall back to client recomputation note.
+    try {
+      await updateServiceSlo(serviceId, target);
+      if (serviceId === "gateway-edge" && activeStream) {
+        try {
+          const evaluated = await evaluateSloStream(activeStream, serviceId);
+          setLiveEval(evaluated);
+        } catch {
+          // Live stream evaluation optional.
+        }
       }
+      pushAudit(
+        "slo.objective_updated",
+        `Persisted ${serviceId} SLO override to ${(target * 100).toFixed(1)}% via PATCH /slo/${serviceId}; burn rates recomputed live without re-ingesting.`,
+        "measured",
+      );
+      setToast(
+        `Saved to Supabase: ${serviceId} SLO = ${(target * 100).toFixed(1)}%`,
+      );
+    } catch {
+      pushAudit(
+        "slo.objective_recomputed",
+        `Recomputed ${serviceId} burn ladder and budget for ${(target * 100).toFixed(1)}% target locally.`,
+        "simulated",
+      );
+      setToast(
+        `Recomputed ${serviceId} SLO = ${(target * 100).toFixed(1)}% (offline fallback)`,
+      );
+    } finally {
+      setSavingService(null);
     }
-    pushAudit(
-      "slo.objective_recomputed",
-      `Recomputed SLI burn ladder and remaining budget for ${(target * 100).toFixed(1)}% target without re-ingesting.`,
-      "simulated",
-    );
+  }
+
+  async function handleChangeSloTarget(target: number) {
+    await handleChangeServiceSlo("gateway-edge", target);
   }
 
   async function handleLoadSampleFixture() {
     setLoadingFixture(true);
     try {
       const res = await loadFixturePath("simulated/scenario-A.compact.json");
+      setActiveStream(res.stream);
+      try {
+        const evaluated = await evaluateSloStream(res.stream, "gateway-edge");
+        setLiveEval(evaluated);
+      } catch {
+        // Live evaluation optional.
+      }
       pushAudit(
         "fixture.loaded",
         `Imported live fixture stream ${res.stream} via POST /fixtures/load.`,
@@ -285,11 +315,26 @@ export function OperatorDashboard() {
     setToast("Incident closed by human operator (RESOLVED).");
   }
 
-  const effectiveServices: ServiceRecord[] = scenario.services.map((svc) => ({
-    ...svc,
-    ...(servicesOverride[svc.id] ?? {}),
-    ...(svc.id === "gateway-edge" ? { objective: sloTarget } : {}),
-  }));
+  const effectiveServices: ServiceRecord[] = scenario.services.map((svc) => {
+    const merged = {
+      ...svc,
+      ...(servicesOverride[svc.id] ?? {}),
+      ...(svc.id === "gateway-edge" ? { objective: sloTarget } : {}),
+    };
+    const errorBudget = Math.max(1e-6, 1 - merged.objective);
+    const dynamicBurn5m = Number((merged.errorRate / errorBudget).toFixed(2));
+    const dynamicBurn1h = Number((dynamicBurn5m * (5 / 60)).toFixed(2));
+    const dynamicBudget = computeBudgetRemainingPct(
+      merged.errorRate,
+      merged.objective,
+    );
+    return {
+      ...merged,
+      burnRate5m: dynamicBurn5m,
+      burnRate1h: dynamicBurn1h,
+      budgetRemainingPct: dynamicBudget,
+    };
+  });
 
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-100">
@@ -334,7 +379,10 @@ export function OperatorDashboard() {
           services={effectiveServices}
           sloTarget={sloTarget}
           backendLive={health.alive}
+          savingService={savingService}
+          liveEval={liveEval}
           onChangeSloTarget={(t) => void handleChangeSloTarget(t)}
+          onChangeServiceSlo={(id, t) => void handleChangeServiceSlo(id, t)}
         />
 
         {/* D2: Attribution, Evidence Links & Blast Radius */}
