@@ -225,7 +225,7 @@ export function runTool(name: string, args: Fields, c: ToolContext): Json {
       if (!a)
         return {
           valid: false,
-          reason: `no step ${String(args.step)} in the plan`,
+          reason: `no step ${JSON.stringify(args.step)} in the plan`,
         };
       if (!a.applicable)
         return {

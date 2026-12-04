@@ -82,11 +82,12 @@ function checkPolicy(
   const plan = out.final?.plan;
   if (plan) {
     const r = runTool('propose_plan', { step: plan.step }, tools) as Fields;
-    if (!r.valid) return policyReject('out-of-policy-plan', String(r.reason));
+    if (!r.valid)
+      return policyReject('out-of-policy-plan', JSON.stringify(r.reason));
     if (r.decision === 'refused' || r.decision === 'escalate')
       return policyReject(
         'safety-chain-overrides',
-        `the safety chain ${r.decision === 'refused' ? 'refuses' : 'escalates'} step ${plan.step} (${String(r.stoppedBy)}); the model cannot override it`,
+        `the safety chain ${r.decision === 'refused' ? 'refuses' : 'escalates'} step ${plan.step} (${JSON.stringify(r.stoppedBy)}); the model cannot override it`,
       );
   }
   const at = out.final?.attribution;

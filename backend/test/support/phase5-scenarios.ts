@@ -200,6 +200,7 @@ export function harness(now = '2026-12-04T12:00:00Z') {
   let n = 0;
   return {
     store,
+    clock,
     async load(data: Fields) {
       const { observations, evidence } = decodeFixture(data, true);
       const r = await persistFixture(
