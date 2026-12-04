@@ -15,8 +15,38 @@ const c = (code, s) => (process.stdout.isTTY ? `\x1b[${code}m${s}\x1b[0m` : s);
 const bold = (s) => c(1, s);
 const dim = (s) => c(2, s);
 
+const ROLE_EMAILS = {
+  SRE: 'sre@chabagan.ops',
+  Platform: 'platform@chabagan.ops',
+  'Service Owner': 'ledger.owner@chabagan.ops',
+  Manager: 'manager@chabagan.ops',
+};
+const DEMO_PASSWORD = process.env.DEMO_USER_PASSWORD ?? 'ChaBaganDemo!2026';
+const tokenCache = new Map();
+
+async function tokenFor(role) {
+  const email = ROLE_EMAILS[role];
+  if (!email) return null;
+  if (tokenCache.has(email)) return tokenCache.get(email);
+  const res = await fetch(`${API}/auth/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email, password: DEMO_PASSWORD }),
+  });
+  if (!res.ok) return null;
+  const data = await res.json().catch(() => null);
+  const token = typeof data?.accessToken === 'string' ? data.accessToken : null;
+  if (token) tokenCache.set(email, token);
+  return token;
+}
+
 async function call(method, path, { body, role, key, actor } = {}) {
   const headers = { 'content-type': 'application/json' };
+  const effectiveRole = role ?? (method !== 'GET' && path === '/fixtures/load' ? 'SRE' : undefined);
+  if (effectiveRole) {
+    const token = await tokenFor(effectiveRole);
+    if (token) headers.authorization = `Bearer ${token}`;
+  }
   if (role) headers['x-operator-role'] = role;
   if (key) headers['idempotency-key'] = key;
   if (actor) headers['x-operator'] = actor;
@@ -207,7 +237,7 @@ ${bold('Lifecycle: reject, resume, reopen')}`);
   check('ESCALATED -> RESOLVED is impossible (409, only PLANNING allowed)', x.status === 409 && x.body?.error === 'STATE_CONFLICT' && JSON.stringify(x.body?.detail?.allowedTransitions) === '["PLANNING"]');
   x = await call('POST', `/incidents/${gId(G)}/resume`, { key: `rsG-${RUN}`, role: 'Platform', actor: 'judge.platform', body: { note: 'pausing the auto-tuner' } });
   const gNow = (await call('GET', `/incidents/${gId(G)}`)).body;
-  check('Resume: ESCALATED -> PLANNING -> AWAITING_APPROVAL, owner recorded, escalation preserved', x.status === 200 && x.body?.status === 'AWAITING_APPROVAL' && gNow?.owner?.actor === 'judge.platform' && gNow?.escalations?.length >= 1);
+  check('Resume: ESCALATED -> PLANNING -> AWAITING_APPROVAL, owner recorded, escalation preserved', x.status === 200 && x.body?.status === 'AWAITING_APPROVAL' && ['judge.platform', 'platform@chabagan.ops'].includes(gNow?.owner?.actor) && gNow?.escalations?.length >= 1);
   const rej = await openScenario('J');
   const rejId = rej.opened.body?.incidentId;
   x = await call('POST', `/incidents/${rejId}/plan-decision`, { key: `rj-${RUN}`, role: 'SRE', actor: 'judge.sre', body: { decision: 'reject' } });

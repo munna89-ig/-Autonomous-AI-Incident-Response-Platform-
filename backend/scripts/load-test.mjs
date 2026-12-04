@@ -24,17 +24,38 @@ const CONCURRENCY = Math.max(1, Number(process.env.CONCURRENCY) || 25);
 const DURATION_SEC = Math.max(2, Number(process.env.DURATION_SEC) || 10);
 const TIMEOUT_MS = Math.max(1000, Number(process.env.TIMEOUT_MS) || 15_000);
 const FIXTURE_PATH = process.env.LOAD_FIXTURE ?? 'simulated/demo-A.json';
-const AUTH_TOKEN = process.env.AUTH_TOKEN?.trim();
+let authToken = process.env.AUTH_TOKEN?.trim() || '';
 
-/** Identity for write requests: Bearer token if given, else operator headers. */
+/** Identity for write requests: Bearer token (explicit or auto-logged-in), else operator headers. */
 function writeHeaders(idempotencyKey) {
   return {
     'Content-Type': 'application/json',
-    ...(AUTH_TOKEN
-      ? { Authorization: `Bearer ${AUTH_TOKEN}` }
+    ...(authToken
+      ? { Authorization: `Bearer ${authToken}` }
       : { 'X-Operator-Role': 'SRE', 'X-Operator': 'load-tester' }),
     ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
   };
+}
+
+async function ensureAuthToken() {
+  if (authToken) return;
+  const email = process.env.LOAD_AUTH_EMAIL ?? 'sre@chabagan.ops';
+  const password =
+    process.env.LOAD_AUTH_PASSWORD ??
+    process.env.DEMO_USER_PASSWORD ??
+    'ChaBaganDemo!2026';
+  const res = await timedFetch(
+    '/auth/login',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password }),
+    },
+    true,
+  );
+  if (res.ok && typeof res.body?.accessToken === 'string') {
+    authToken = res.body.accessToken;
+  }
 }
 
 function pct(sorted, p) {
@@ -282,6 +303,7 @@ async function main() {
     console.error(`Preflight failed: GET ${API_URL}/healthz returned status ${health.status} (${health.error ?? ''})`);
     process.exit(1);
   }
+  await ensureAuthToken();
 
   const stages = [];
   stages.push(
