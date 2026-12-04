@@ -9,4 +9,5 @@ export const TOKENS = {
   traces: Symbol('TraceQuery'),
   probe: Symbol('TelemetryProbe'),
   changes: Symbol('ChangeEventQuery'),
+  remediation: Symbol('RemediationGateway'),
 } as const;

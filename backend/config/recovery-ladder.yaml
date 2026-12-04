@@ -12,3 +12,11 @@ maxAutoBlastRadius: medium
 # Guard 7: autonomy for new incidents (L0 observe, L1 suggest, L2 act with approval, L3 act within guardrails).
 defaultAutonomy: L1
 requireHumanClosure: true
+# Phase 6 (R12): verification after an action.
+verification:
+  # Minutes the user-visible SLI must stay inside the objective.
+  holdMinutes: 5
+  # Load amplification (attempts / first attempts) that marks a retry storm.
+  retryStormAmplification: 1.5
+  # Error rate treated as a full outage after remediation (Scenario H).
+  outageErrorRate: 0.95

@@ -7,6 +7,7 @@ import { PostgresStore } from './adapters/driven/persistence/typeorm-audit-store
 import { PostgresCatalog } from './adapters/driven/persistence/catalog-query.adapter.js';
 import { JsonFixtureSource } from './adapters/driven/telemetry/fixture-telemetry.adapter.js';
 import { SystemClock } from './adapters/driven/clock/system-clock.adapter.js';
+import { SimulatedGitOps } from './adapters/driven/remediation/simulated-gitops.adapter.js';
 import { adapterConfig } from './config/config.loader.js';
 
 @Module({
@@ -35,6 +36,7 @@ import { adapterConfig } from './config/config.loader.js';
       }),
     },
     { provide: TOKENS.clock, useClass: SystemClock },
+    { provide: TOKENS.remediation, useFactory: () => new SimulatedGitOps() },
   ],
   exports: [
     DataSource,
@@ -43,6 +45,7 @@ import { adapterConfig } from './config/config.loader.js';
     TOKENS.catalog,
     TOKENS.fixtures,
     TOKENS.clock,
+    TOKENS.remediation,
   ],
 })
 export class PersistenceModule implements OnApplicationShutdown {

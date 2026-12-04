@@ -16,6 +16,11 @@ import type { AuditStore } from '../../../../domain/ports/driven/audit-store.por
 import type { CatalogQuery } from '../../../../domain/ports/driven/catalog-query.port.js';
 import type { ChangeEventQuery } from '../../../../domain/ports/driven/change-event.port.js';
 import type { Clock } from '../../../../domain/ports/driven/clock.port.js';
+import type { RemediationGateway } from '../../../../domain/ports/driven/remediation.port.js';
+import {
+  executeAction,
+  verifyIncident,
+} from '../../../../domain/use-cases/remediation.js';
 import { TOKENS } from '../../../../domain/ports/tokens.js';
 import {
   CommandError,
@@ -73,6 +78,8 @@ export class IncidentsController {
     @Inject(TOKENS.catalog) private readonly catalog: CatalogQuery,
     @Inject(TOKENS.changes) private readonly changes: ChangeEventQuery,
     @Inject(TOKENS.clock) private readonly clock: Clock,
+    @Inject(TOKENS.remediation)
+    private readonly gateway: RemediationGateway,
   ) {}
 
   private deps() {
@@ -130,6 +137,40 @@ export class IncidentsController {
     return readIncident(this.store, id).catch(rethrow);
   }
 
+  /** Phase 6: run the dispatched action (GitOps saga). Replays record action.replayed. */
+  @Post(':id/execute') @HttpCode(200) async execute(
+    @Param('id') id: string,
+    @Headers() headers: H,
+    @Body() body: unknown,
+  ) {
+    const out = await executeAction(
+      { store: this.store, clock: this.clock, gateway: this.gateway },
+      id,
+      request(headers, body),
+    ).catch(rethrow);
+    return out.result;
+  }
+
+  /** Phase 6: verify recovery from a post-action telemetry stream (R12). */
+  @Post(':id/verify') @HttpCode(200) async verify(
+    @Param('id') id: string,
+    @Headers() headers: H,
+    @Body() body: unknown,
+  ) {
+    const recovery = recoveryConfig();
+    const out = await verifyIncident(
+      { store: this.store, clock: this.clock, gateway: this.gateway },
+      id,
+      request(headers, body),
+      {
+        sloPolicy: (service) => resolveSloPolicy(this.catalog, service),
+        verification: recovery.verification,
+        safety: recovery.safety,
+      },
+    ).catch(rethrow);
+    return out.result;
+  }
+
   @Post(':id/:command') @HttpCode(200) async command(
     @Param('id') id: string,
     @Param('command') command: string,
@@ -141,7 +182,7 @@ export class IncidentsController {
         {
           error: 'NOT_FOUND',
           message: `Unknown command ${command}`,
-          detail: { commands: [...COMMANDS] },
+          detail: { commands: [...COMMANDS, 'execute', 'verify'] },
         },
         404,
       );

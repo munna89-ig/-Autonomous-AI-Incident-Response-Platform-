@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
- * Judge demo: drives a running API through Phase 4 (attribution) and Phase 5
- * (recovery ladder, safety chain, lifecycle, validation order) and prints a
+ * Judge demo: drives a running API through Phase 4 (attribution), Phase 5
+ * (recovery ladder, safety chain, lifecycle, validation order) and Phase 6
+ * (GitOps saga, idempotent execution, verification, closure) and prints a
  * PASS/FAIL checklist. Exit code 1 if any check fails.
  *
  *   npm run sample:scenarios          # writes fixtures/simulated/demo-*.json
@@ -147,6 +148,56 @@ async function main() {
   check('409 STATE_CONFLICT: invalid transition EXECUTING -> RESOLVED', r.status === 409 && r.body?.error === 'STATE_CONFLICT');
   const fNow = (await call('GET', `/incidents/${fId}`)).body;
   check('Exactly one action dispatched after approve + replay', fNow?.dispatched?.length === 1);
+
+  // Phase 6: GitOps saga, idempotent execution, verification, closure.
+  console.log(`
+${bold('Phase 6: remediate, verify, close')}`);
+  const load = async (code) => (await call('POST', '/fixtures/load', { body: { path: `simulated/demo-${code}.json` } })).body?.stream;
+  const exec = (id, key, role = 'SRE') => call('POST', `/incidents/${id}/execute`, { key, role, actor: 'judge.sre', body: {} });
+  const verify = (id, stream, key) => call('POST', `/incidents/${id}/verify`, { key, role: 'SRE', actor: 'judge.sre', body: { stream } });
+  const history = async (id) => (await call('GET', `/history/incident%2F${id}`)).body ?? [];
+  const approveNew = async (code) => {
+    const o = await openScenario(code);
+    const id = o.opened.body?.incidentId;
+    await call('POST', `/incidents/${id}/plan-decision`, { key: `ap-${code}-${RUN}`, role: 'SRE', actor: 'judge.sre', body: { decision: 'approve' } });
+    return id;
+  };
+
+  // A: approve -> execute (twice, same key) -> verify -> close
+  const aId = await approveNew('A');
+  let x = await exec(aId, `ex-A-${RUN}`);
+  const x2 = await exec(aId, `ex-A-${RUN}`);
+  // a worker may have applied it first; either way there is exactly one effect
+  let hA = await history(aId);
+  const applied = hA.filter((e) => e.type === 'action.applied');
+  const replays = hA.filter((e) => e.type === 'action.replayed');
+  console.log(dim(`  execute -> ${x.status} ${JSON.stringify(x.body)}`));
+  check('A: revert PR saga ran (open PR -> CI + approval -> sync) and moved to VERIFYING', applied.length === 1 && applied[0].payload.outcome === 'synced');
+  check('Duplicate action submission: 1 effect, 2+ audit records, original 200 outcome', x2.status === 200 && x2.body?.replayed === true && applied.length === 1 && replays.length >= 1, `applied=${applied.length}, replayed=${replays.length}`);
+  x = await call('POST', `/incidents/${aId}/closure`, { key: `cl0-${RUN}`, role: 'SRE', body: {} });
+  check('Closure before recovery_verified -> 409', x.status === 409 && x.body?.detail?.precondition === 'recovery_verified', x.body?.message);
+  x = await verify(aId, await load('A-after'), `vf-A-${RUN}`);
+  check('A: cause_removed=true and symptom_resolved=true recorded separately (hold satisfied)', x.status === 200 && x.body?.verdict === 'verified' && x.body?.causeRemoved === true && x.body?.symptomResolved === true, JSON.stringify(x.body));
+  x = await call('POST', `/incidents/${aId}/closure`, { key: `cl-${RUN}`, role: 'SRE', actor: 'judge.sre', body: {} });
+  check('Human-only closure -> RESOLVED with total error budget consumed', x.status === 200 && x.body?.status === 'RESOLVED' && x.body?.errorBudgetConsumed?.consumedBadRequests > 0, `budget ${JSON.stringify(x.body?.errorBudgetConsumed?.consumedFraction)}`);
+
+  // H: previous revision broken -> outage after revert -> compensate + escalate, no retry
+  const hId = await approveNew('H');
+  await exec(hId, `ex-H-${RUN}`);
+  x = await verify(hId, await load('H-after'), `vf-H-${RUN}`);
+  const hView = (await call('GET', `/incidents/${hId}`)).body;
+  check('H: failed remediation escalates with evidence bundle (compensation ran)', x.body?.status === 'ESCALATED' && hView?.saga?.some((s) => s.status === 'compensated'), hView?.escalation?.reason);
+  x = await exec(hId, `ex-H2-${RUN}`);
+  check('H: no infinite retry (re-execute is a replay); status/history readable', x.body?.replayed === true && (await history(hId)).filter((e) => e.type === 'action.applied').length === 1);
+
+  // M: metastable retry storm -> held load-shedding, no loop
+  const mId = await approveNew('M');
+  await exec(mId, `ex-M-${RUN}`);
+  x = await verify(mId, await load('M-after'), `vf-M-${RUN}`);
+  const mView = (await call('GET', `/incidents/${mId}`)).body;
+  check('M: cause_removed=true, symptom_resolved=false, retry storm detected', x.body?.causeRemoved === true && x.body?.symptomResolved === false && x.body?.verdict === 'metastable', mView?.verification?.retryStorm?.reason);
+  const shed = mView?.plan?.find((a) => a.mechanism === 'load-shed');
+  check('M: proposes a HELD load-shedding step (awaiting approval), not a loop', x.body?.status === 'AWAITING_APPROVAL' && shed?.recommended === true, shed?.title);
 
   const list = await call('GET', '/incidents');
   check('GET /incidents lists the demo incidents', Array.isArray(list.body) && list.body.length >= 5);

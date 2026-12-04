@@ -14,6 +14,13 @@ import {
   scenarioP,
 } from '../support/phase4-scenarios.js';
 import { scenarioF, scenarioG } from '../support/phase5-scenarios.js';
+import {
+  healthyAfter,
+  outageAfter,
+  scenarioH,
+  scenarioM,
+  stormAfter,
+} from '../support/phase6-scenarios.js';
 
 const SCENARIOS = {
   A: scenarioA,
@@ -23,6 +30,13 @@ const SCENARIOS = {
   J: scenarioJ,
   L: scenarioL,
   P: scenarioP,
+  H: scenarioH,
+  M: scenarioM,
+  // Post-action telemetry for POST /incidents/:id/verify (Phase 6).
+  'A-after': () => healthyAfter(),
+  'H-after': () => outageAfter(),
+  'M-after': () => stormAfter(),
+  'M-after-shed': () => healthyAfter('2026-12-03T02:20:00+06:00'),
 };
 const write = process.env.npm_lifecycle_event === 'sample:scenarios';
 

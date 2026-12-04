@@ -212,7 +212,18 @@ export function recoveryConfig() {
     !['L0', 'L1', 'L2', 'L3'].includes(v.defaultAutonomy)
   )
     throw new Error('Invalid recovery ladder');
+  const ver: Record<string, unknown> =
+    v.verification && typeof v.verification === 'object' ? v.verification : {};
+  const n = (key: string, fallback: number) =>
+    typeof ver[key] === 'number' && (ver[key] as number) > 0
+      ? (ver[key] as number)
+      : fallback;
   return {
+    verification: {
+      holdMinutes: n('holdMinutes', 5),
+      retryStormAmplification: n('retryStormAmplification', 1.5),
+      outageErrorRate: n('outageErrorRate', 0.95),
+    },
     levels: levels as string[],
     defaultAutonomy: v.defaultAutonomy as 'L0' | 'L1' | 'L2' | 'L3',
     safety: {
