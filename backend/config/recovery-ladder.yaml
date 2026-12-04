@@ -1,5 +1,14 @@
+# Phase 5: recovery ladder (least to most invasive) and the safety chain.
 levels: [retry, refresh, circuit-break, fall-back, roll-back, quarantine, escalate]
-emergencyCommitPattern: 'EMERGENCY-'
+# Guard 1: a human change to the target this recent is never reverted automatically.
 humanRecencyMinutes: 30
-defaultAutonomy: L0
+# Guard 2: emergency fixes and changes linked to a change record need a human.
+emergencyCommitPattern: 'EMERGENCY-[A-Za-z0-9]+'
+changeRecordPattern: '\b(?:CHG|CR)-\d+\b'
+# Guard 3: alternating writes by different actors inside this window are contention.
+contentionWindowMinutes: 10
+# Guard 6: largest blast radius the platform may act on without approval (low | medium | high).
+maxAutoBlastRadius: medium
+# Guard 7: autonomy for new incidents (L0 observe, L1 suggest, L2 act with approval, L3 act within guardrails).
+defaultAutonomy: L1
 requireHumanClosure: true

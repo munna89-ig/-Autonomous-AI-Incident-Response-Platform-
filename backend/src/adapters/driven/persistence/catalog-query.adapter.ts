@@ -13,6 +13,14 @@ export class PostgresCatalog implements CatalogQuery {
       'SELECT id, service FROM cha_bagan_ops.control_plane_objects ORDER BY id',
     );
   }
+  incidents(limit: number): ReturnType<CatalogQuery['incidents']> {
+    return this.db.query(
+      `SELECT stream, max(version)::int AS version, min(recorded_at) AS opened_at
+       FROM cha_bagan_ops.events WHERE stream LIKE 'incident/%'
+       GROUP BY stream ORDER BY min(recorded_at) DESC LIMIT $1`,
+      [limit],
+    );
+  }
   async setTarget(service: string, target: number) {
     const [, count] = await this.db.query(
       'UPDATE cha_bagan_ops.service_slos SET target_override=$2 WHERE service=$1 RETURNING service',

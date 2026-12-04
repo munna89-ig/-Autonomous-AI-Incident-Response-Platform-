@@ -19,6 +19,7 @@ import type {
   ServiceRecord,
 } from "@/lib/types";
 import { AttributionBlastPanel } from "./AttributionBlastPanel";
+import { LiveIncidentPanel } from "./LiveIncidentPanel";
 import { RemediationSafetyPanel } from "./RemediationSafetyPanel";
 import { SloBurnPanel } from "./SloBurnPanel";
 import { TopControlBar } from "./TopControlBar";
@@ -327,6 +328,13 @@ export function OperatorDashboard() {
             </div>
           )}
         </div>
+
+        {/* Phase 5 live: real incident lifecycle, safety chain and command API */}
+        <LiveIncidentPanel
+          role={role}
+          autonomy={autonomy}
+          backendLive={health.alive}
+        />
 
         {/* D1: Observe & Advanced SLO Engine */}
         <SloBurnPanel

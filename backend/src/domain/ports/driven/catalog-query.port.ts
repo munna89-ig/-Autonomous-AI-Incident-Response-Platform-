@@ -11,6 +11,10 @@ export interface CatalogQuery {
   >;
   /** Control-plane objects (Kind/name) and the service each belongs to. */
   controlPlaneObjects(): Promise<{ id: string; service: string }[]>;
+  /** Incident streams, newest first. */
+  incidents(
+    limit: number,
+  ): Promise<{ stream: string; version: number; opened_at: string }[]>;
   setTarget(service: string, target: number): Promise<boolean>;
   observations(
     stream: string | undefined,

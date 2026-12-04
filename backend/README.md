@@ -173,11 +173,51 @@ Change events come from the imported stream by default. With `changeEvents: git`
 - **simulated**: the scenarios, built from the blueprint descriptions (not the official pack)
 - **measured**: the Git adapter against a real repository, and the API over the stored streams
 
+## Phase 5: Recovery ladder, safety chain and lifecycle (R4)
+
+Judges: see [docs/judge-demo.md](docs/judge-demo.md). Run `npm run sample:scenarios`, start the API, then `API_URL=... npm run demo`.
+
+| HTTP route | Behavior |
+| --- | --- |
+| `POST /incidents` | `{"stream":"<fixture stream>","autonomy":"L0..L3"}`: Detect → Attribute → plan → safety chain. Returns 201, or 200 on replay |
+| `GET /incidents`, `GET /incidents/:id` | Incident list and view: status, decisions, plan, guard results, escalation, timeline |
+| `POST /incidents/:id/attribution-decision` | `{"decision":"confirm"\|"correct"}` |
+| `POST /incidents/:id/plan-decision` | `{"decision":"approve"\|"reject"}`. Roles: SRE, Platform or Service Owner |
+| `POST /incidents/:id/escalate` | `{"reason":"..."}` |
+| `POST /incidents/:id/closure` | Human-only. Refused with 409 until `recovery_verified` |
+| `POST /incidents/:id/autonomy` | `{"level":"L0".."L3"}` |
+
+Headers: `Idempotency-Key` (required on writes), `X-Operator-Role` (`SRE` \| `Platform` \| `Service Owner` \| `Manager`) and optional `X-Operator`. Errors are `{error, message, detail}`.
+
+Each request is validated in this order:
+
+1. fields: 400 `VALIDATION_FAILED` or 422 `UNPROCESSABLE`
+2. identifier: 404 `NOT_FOUND`
+3. idempotency: 200 replay, or 409 `IDEMPOTENCY_CONFLICT`
+4. role and approval: 403 `FORBIDDEN`, or 409 `APPROVAL_CONFLICT`
+5. state: 409 `STATE_CONFLICT` with `allowedTransitions` (or `precondition: recovery_verified`)
+
+- **Lifecycle:** DETECTED → ATTRIBUTING → ATTRIBUTED | NEEDS_REVIEW → PLANNING → AWAITING_APPROVAL | EXECUTING → VERIFYING → RESOLVED | ESCALATED. Every transition is checked when it is written and again when it is replayed.
+- **Recovery ladder:** every rung is listed with a skip reason where it does not fit (for example, retry into an overloaded pool). Restart is never proposed. Each action carries `idempotencyClass`, `reversibility`, `blastRadius` and an idempotency key. Controller-owned objects are rolled back by a Git revert PR.
+- **Safety chain:** policy lives in `config/recovery-ladder.yaml`. The eight guards are:
+  1. human change < 30 min
+  2. `EMERGENCY-` / `CHG-` record
+  3. GitOps self-heal (a live patch is blocked; alternating writers escalate with the contention evidence)
+  4. deny sync window
+  5. idempotency
+  6. blast radius above `maxAutoBlastRadius`
+  7. autonomy level
+  8. human approval
+
+  Refusals are stored as `safety.refused` events with principal, age and reason.
+
+Tests: `test/unit/incident/phase5.spec.ts` covers the lifecycle, ladder, every guard, Scenarios F and G, the validation order and idempotent replay. Decision record: [ADR 007](docs/adr/007-safety-chain-and-lifecycle.md).
+
 ## Architecture
 
 Domain entities, symbols, ports and fixture use cases live under `src/domain/`. Nest binds the ports in the composition root. Driving adapters expose HTTP, CLI and worker entry points. Driven adapters own fixture decoding and PostgreSQL access. TypeORM migrations and seeds implement the persistence role labeled Prisma in the planning tree. See [C4 diagrams](docs/c4-architecture.md), [architecture decisions](docs/adr/) and [the phase map](docs/phase-map.md).
 
-The API re-reads SLO YAML for each SLO request and adapter YAML for each fixture import. Database overrides take precedence over YAML targets. The recovery ladder and planned reasoning bindings configure subsequent phases.
+The API re-reads SLO YAML for each SLO request and adapter YAML for each fixture import. Database overrides take precedence over YAML targets. The recovery ladder configures Phase 5; planned reasoning bindings configure Phase 7.
 
 ## Verification
 

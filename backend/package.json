@@ -12,6 +12,8 @@
     "test:db": "vitest run --config vitest.config.db.ts",
     "phase1": "node --env-file-if-exists=.env dist/src/adapters/driving/cli.js",
     "sample:generate": "node scripts/generate-sample.mjs",
+    "sample:scenarios": "vitest run test/samples",
+    "demo": "node scripts/judge-demo.mjs",
     "verify:runtime": "node scripts/verify-runtime.mjs",
     "verify:restart": "node scripts/verify-restart.mjs",
     "build": "nest build",

@@ -188,16 +188,47 @@ export function recoveryConfig() {
   const v = document(
     process.env.RECOVERY_CONFIG_PATH ?? 'config/recovery-ladder.yaml',
   );
+  const ladder = [
+    'retry',
+    'refresh',
+    'circuit-break',
+    'fall-back',
+    'roll-back',
+    'quarantine',
+    'escalate',
+  ];
+  const levels: unknown = v.levels;
   if (
-    !Array.isArray(v.levels) ||
-    v.levels.at(-1) !== 'escalate' ||
-    typeof v.emergencyCommitPattern !== 'string'
+    !Array.isArray(levels) ||
+    levels.at(-1) !== 'escalate' ||
+    !levels.every((l) => typeof l === 'string' && ladder.includes(l)) ||
+    levels.some(
+      (l: string, i) =>
+        i > 0 && ladder.indexOf(l) < ladder.indexOf(levels[i - 1] as string),
+    ) ||
+    typeof v.emergencyCommitPattern !== 'string' ||
+    typeof v.humanRecencyMinutes !== 'number' ||
+    !['low', 'medium', 'high'].includes(v.maxAutoBlastRadius) ||
+    !['L0', 'L1', 'L2', 'L3'].includes(v.defaultAutonomy)
   )
     throw new Error('Invalid recovery ladder');
   return {
-    levels: v.levels as string[],
-    emergencyCommit: new RegExp(v.emergencyCommitPattern),
-    humanRecencyMinutes: v.humanRecencyMinutes as number,
+    levels: levels as string[],
+    defaultAutonomy: v.defaultAutonomy as 'L0' | 'L1' | 'L2' | 'L3',
+    safety: {
+      humanRecencyMinutes: v.humanRecencyMinutes as number,
+      emergencyPattern: new RegExp(v.emergencyCommitPattern),
+      changeRecordPattern: new RegExp(
+        typeof v.changeRecordPattern === 'string'
+          ? v.changeRecordPattern
+          : String.raw`\b(?:CHG|CR)-\d+\b`,
+      ),
+      maxAutoBlastRadius: v.maxAutoBlastRadius as 'low' | 'medium' | 'high',
+      contentionWindowMinutes:
+        typeof v.contentionWindowMinutes === 'number'
+          ? v.contentionWindowMinutes
+          : 10,
+    },
   };
 }
 

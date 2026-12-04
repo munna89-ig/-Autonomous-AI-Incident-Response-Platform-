@@ -248,18 +248,22 @@ function dedupe(changes: ChangeEvent[]) {
   const sorted = [...changes].sort(
     (a, b) => order.indexOf(a.source) - order.indexOf(b.source),
   );
+  const fieldKeys = (x: ChangeEvent) =>
+    x.fields.map((f) => `${f.path}=${JSON.stringify(f.to)}`);
+  // One write is the same change as another when it sets a subset of the same
+  // fields to the same values on the same object, e.g. a GitOps controller's
+  // audit record applying a commit.
+  const same = (a: ChangeEvent, b: ChangeEvent) => {
+    if (a.object !== b.object || !a.fields.length || !b.fields.length)
+      return false;
+    const ka = fieldKeys(a);
+    const kb = fieldKeys(b);
+    return ka.every((k) => kb.includes(k)) || kb.every((k) => ka.includes(k));
+  };
   const kept: { change: ChangeEvent; corroboratedBy: string[] }[] = [];
   for (const c of sorted) {
-    const key = (x: ChangeEvent) =>
-      `${x.object}|${x.fields
-        .map((f) => `${f.path}=${JSON.stringify(f.to)}`)
-        .sort()
-        .join(',')}`;
     const twin = kept.find(
-      (k) =>
-        k.change.source !== c.source &&
-        key(k.change) === key(c) &&
-        c.fields.length,
+      (k) => k.change.source !== c.source && same(k.change, c),
     );
     if (twin) twin.corroboratedBy.push(`${c.source}:${c.id}`);
     else kept.push({ change: c, corroboratedBy: [] });
