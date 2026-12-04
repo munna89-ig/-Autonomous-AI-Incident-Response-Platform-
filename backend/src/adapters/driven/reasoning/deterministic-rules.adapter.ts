@@ -83,6 +83,13 @@ export class DeterministicRulesReasoningAdapter implements Reasoning {
   }
 
   async nextTurn(input: ReasoningTurnInput): Promise<AgentProposal> {
+    const backendErr = input.sanitizedEvidence.find(
+      (e) => e.source === 'backend-error',
+    );
+    if (backendErr) {
+      return this.nextBackendSelfHealTurn(input, backendErr.attributes ?? {});
+    }
+
     const verifiedIds = [...input.knownEvidenceIds].slice(0, 4);
     const target = detectTarget(input);
 
@@ -149,5 +156,195 @@ export class DeterministicRulesReasoningAdapter implements Reasoning {
           done: true,
         };
     }
+  }
+
+  private nextBackendSelfHealTurn(
+    input: ReasoningTurnInput,
+    errAttrs: Record<string, unknown>,
+  ): AgentProposal {
+    const verifiedIds = [...input.knownEvidenceIds].slice(0, 4);
+    const category =
+      typeof errAttrs.category === 'string' ? errAttrs.category : 'UNKNOWN';
+    const route = typeof errAttrs.route === 'string' ? errAttrs.route : '/';
+    const sourceFile =
+      typeof errAttrs.sourceFile === 'string' ? errAttrs.sourceFile : '';
+    const sourceLine =
+      typeof errAttrs.sourceLine === 'number' ? errAttrs.sourceLine : 1;
+    const commitSha =
+      typeof errAttrs.commitSha === 'string' ? errAttrs.commitSha : '';
+    const recommendedAction =
+      typeof errAttrs.recommendedAction === 'string'
+        ? errAttrs.recommendedAction
+        : 'enable_degraded_fallback';
+    const recommendedTarget =
+      typeof errAttrs.recommendedTarget === 'string'
+        ? errAttrs.recommendedTarget
+        : 'backend-runtime';
+
+    if (input.step === 1) {
+      return {
+        phase: 'Observe',
+        reasoningSummary: `Inspecting sanitized signal, stack trace, and metadata for ${category} on ${route}.`,
+        tool: 'read_error_stack',
+        args: { caseId: input.incidentId },
+        evidenceIds: verifiedIds.slice(0, 1),
+        tokens: 90,
+        done: false,
+      };
+    }
+
+    if (input.step === 2) {
+      if (category === 'GIT_COMMIT_REGRESSION') {
+        return {
+          phase: 'Observe',
+          reasoningSummary: `Inspecting git commit history and diff around ${commitSha || 'HEAD'}.`,
+          tool: 'inspect_git_commits',
+          args: { ...(commitSha ? { sha: commitSha } : {}), limit: 4 },
+          evidenceIds: verifiedIds.slice(0, 2),
+          tokens: 110,
+          done: false,
+        };
+      }
+      if (category === 'CONFIG_ERROR') {
+        return {
+          phase: 'Observe',
+          reasoningSummary: `Inspecting non-secret YAML configuration files for policy or syntax defects.`,
+          tool: 'query_config_state',
+          args: {},
+          evidenceIds: verifiedIds.slice(0, 2),
+          tokens: 100,
+          done: false,
+        };
+      }
+      if (
+        category === 'CODE_BUG' &&
+        (sourceFile.startsWith('src/') || sourceFile.startsWith('config/'))
+      ) {
+        return {
+          phase: 'Observe',
+          reasoningSummary: `Reading bounded source snippet around ${sourceFile}:${sourceLine} via path-jailed inspector.`,
+          tool: 'inspect_source_context',
+          args: { filePath: sourceFile, line: sourceLine },
+          evidenceIds: verifiedIds.slice(0, 2),
+          tokens: 110,
+          done: false,
+        };
+      }
+      return {
+        phase: 'Observe',
+        reasoningSummary: `Checking live runtime health snapshot (DB connectivity, memory, active faults) for ${input.service}.`,
+        tool: 'query_runtime_health',
+        args: { service: input.service },
+        evidenceIds: verifiedIds.slice(0, 2),
+        tokens: 100,
+        done: false,
+      };
+    }
+
+    if (input.step === 3) {
+      const strategy =
+        category === 'TRANSIENT_INFRA' || category === 'DEPENDENCY_FAILURE'
+          ? 'runtime_mitigation'
+          : category === 'CODE_BUG'
+            ? 'code_patch'
+            : category === 'CONFIG_ERROR'
+              ? 'config_patch'
+              : category === 'GIT_COMMIT_REGRESSION'
+                ? 'git_revert'
+                : 'escalate';
+      return {
+        phase: 'Plan',
+        reasoningSummary: `Formulating bounded remediation plan (${strategy}) targeting ${recommendedTarget}.`,
+        tool: 'build_remediation_plan',
+        args: {
+          rootCause: `${category} detected on ${route} targeting ${recommendedTarget}`,
+          category,
+          blastRadius: category === 'TRANSIENT_INFRA' ? 'medium' : 'low',
+          strategy,
+          steps: [
+            `Isolate and verify root cause on ${recommendedTarget}`,
+            `Apply bounded ${strategy} with idempotency & rollback safety`,
+            `Verify causeRemoved and symptomResolved separately`,
+          ],
+          rollbackPlan: 'Revert runtime mitigation toggle or GitOps PR branch',
+          verificationCheck: 'Live health probe + TypeScript/config sandbox check',
+        },
+        evidenceIds: verifiedIds,
+        tokens: 140,
+        done: false,
+      };
+    }
+
+    if (
+      category === 'TRANSIENT_INFRA' ||
+      category === 'DEPENDENCY_FAILURE'
+    ) {
+      return {
+        phase: 'Act',
+        reasoningSummary: `Proposing reversible runtime mitigation "${recommendedAction}" targeting "${recommendedTarget}" for ${category}.`,
+        tool: 'execute_runtime_mitigation',
+        args: {
+          action: recommendedAction,
+          target: recommendedTarget,
+          idempotencyKey: `mitigate-${input.incidentId}`,
+          dryRun: true,
+        },
+        evidenceIds: verifiedIds,
+        tokens: 130,
+        done: true,
+      };
+    }
+
+    if (category === 'GIT_COMMIT_REGRESSION') {
+      return {
+        phase: 'Act',
+        reasoningSummary: `Preparing dry-run GitOps revert PR proposal for commit ${commitSha || 'HEAD'}.`,
+        tool: 'propose_git_revert',
+        args: {
+          commitSha: commitSha || 'HEAD',
+          reason: `Revert regression introduced by commit ${commitSha || 'HEAD'} on ${route}`,
+          targetFiles: sourceFile ? [sourceFile] : [],
+          idempotencyKey: `revert-${input.incidentId}`,
+          dryRun: true,
+        },
+        evidenceIds: verifiedIds,
+        tokens: 140,
+        done: true,
+      };
+    }
+
+    if (category === 'CODE_BUG' && sourceFile.endsWith('buggy-discount.helper.ts')) {
+      return {
+        phase: 'Act',
+        reasoningSummary:
+          'Identified unguarded dereference of optional `tier.rate` in buggy-discount.helper.ts; proposing minimal null-safe optional chaining patch for sandbox verification.',
+        tool: 'propose_code_patch',
+        args: {
+          filePath: 'src/adapters/driven/self-heal/buggy-discount.helper.ts',
+          originalSnippet: 'const discountRate = (tier as MerchantTier).rate;',
+          patchedSnippet: 'const discountRate = tier?.rate ?? 0;',
+          explanation:
+            'Guard optional MerchantTier parameter with nullish coalescing so undefined tier safely yields 0 discount instead of throwing TypeError.',
+        },
+        evidenceIds: verifiedIds,
+        tokens: 160,
+        done: true,
+      };
+    }
+
+    return {
+      phase: 'Reflect',
+      reasoningSummary: `Classified signal on ${route} as ${category}; recorded structured plan and escalated safely without blind mutation.`,
+      tool: 'propose_attribution',
+      args: {
+        controlPlaneObject: sourceFile || route,
+        field: category,
+        changeId: input.incidentId,
+        summary: `Backend ${category} on ${route} requires human confirmation of the remediation plan.`,
+      },
+      evidenceIds: verifiedIds,
+      tokens: 120,
+      done: true,
+    };
   }
 }

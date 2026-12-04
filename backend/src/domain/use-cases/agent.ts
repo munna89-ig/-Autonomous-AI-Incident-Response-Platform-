@@ -28,6 +28,7 @@ import {
 import {
   runBoundedAgentLoop,
   type AgentRunResult,
+  type AgentTrajectoryStep,
   type ToolHandlers,
 } from '../agent/loop.js';
 
@@ -468,6 +469,7 @@ export async function runAgentAndPersist(
     evidence: readonly Evidence[];
     budgetLimits?: Partial<AgentBudgetLimits>;
     tools?: ToolHandlers;
+    onStep?: (step: AgentTrajectoryStep) => void;
     blindSpotCase?: boolean;
     expectedObject?: string;
     idempotencyKey?: string;
@@ -492,6 +494,7 @@ export async function runAgentAndPersist(
     priorCorrections: corrections,
     budgetLimits: input.budgetLimits,
     tools: input.tools,
+    onStep: input.onStep,
   });
 
   const events: DomainEvent[] = [

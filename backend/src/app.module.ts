@@ -17,12 +17,14 @@ import { AuthController } from './adapters/driving/http/controllers/auth.control
 import { TelemetryModule } from './telemetry.module.js';
 import { ReasoningModule } from './reasoning.module.js';
 import { ObservabilityModule } from './observability.module.js';
+import { SelfHealModule } from './self-heal.module.js';
 @Module({
   imports: [
     PersistenceModule,
     TelemetryModule,
     ReasoningModule,
     ObservabilityModule,
+    SelfHealModule,
   ],
   controllers: [
     AppController,

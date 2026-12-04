@@ -10,6 +10,17 @@ export const ALLOWLISTED_AGENT_TOOLS = [
   'propose_attribution',
   'propose_plan',
   'open_revert_pr',
+  'read_error_stack',
+  'search_codebase',
+  'inspect_source_context',
+  'inspect_git_commits',
+  'query_runtime_health',
+  'query_config_state',
+  'build_remediation_plan',
+  'execute_runtime_mitigation',
+  'propose_code_patch',
+  'propose_git_revert',
+  'verify_recovery',
 ] as const;
 
 export type AgentToolName = (typeof ALLOWLISTED_AGENT_TOOLS)[number];

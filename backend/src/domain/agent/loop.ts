@@ -52,6 +52,11 @@ export interface AgentProposals {
   attribution: Fields | null;
   plan: Fields | null;
   revertPrDryRun: Fields | null;
+  remediationPlan: Fields | null;
+  runtimeMitigation: Fields | null;
+  codePatch: Fields | null;
+  gitRevert: Fields | null;
+  verification: Fields | null;
 }
 
 export interface AgentRunResult {
@@ -86,9 +91,15 @@ export interface BoundedAgentInput {
   budgetLimits?: Partial<AgentBudgetLimits>;
   safetyContext?: GuardContext;
   tools?: ToolHandlers;
+  onStep?: (step: AgentTrajectoryStep) => void;
 }
 
-const WRITE_TOOLS = new Set<string>(['open_revert_pr']);
+const WRITE_TOOLS = new Set<string>([
+  'open_revert_pr',
+  'execute_runtime_mitigation',
+  'propose_code_patch',
+  'propose_git_revert',
+]);
 
 export async function runBoundedAgentLoop(
   input: BoundedAgentInput,
@@ -114,6 +125,11 @@ export async function runBoundedAgentLoop(
     attribution: null,
     plan: null,
     revertPrDryRun: null,
+    remediationPlan: null,
+    runtimeMitigation: null,
+    codePatch: null,
+    gitRevert: null,
+    verification: null,
   };
 
   let outcome: AgentRunOutcome = 'COMPLETED';
@@ -128,7 +144,7 @@ export async function runBoundedAgentLoop(
       outcome = 'HALTED_KILL_SWITCH';
       haltReason =
         'Kill Switch engaged: dropped incident to L0 Observe and halted agent within 1 step';
-      trajectory.push({
+      const ksStep: AgentTrajectoryStep = {
         step: stepNumber + 1,
         phase: 'Reflect',
         timestamp: new Date(input.now()).toISOString(),
@@ -149,7 +165,9 @@ export async function runBoundedAgentLoop(
         durationMs: 0,
         tokens: 0,
         blocked: true,
-      });
+      };
+      trajectory.push(ksStep);
+      input.onStep?.(ksStep);
       break;
     }
 
@@ -157,7 +175,7 @@ export async function runBoundedAgentLoop(
     if (preBudget) {
       outcome = 'ESCALATED';
       haltReason = preBudget.reason;
-      trajectory.push({
+      const budgetStep: AgentTrajectoryStep = {
         step: stepNumber + 1,
         phase: 'Reflect',
         timestamp: new Date(input.now()).toISOString(),
@@ -171,7 +189,9 @@ export async function runBoundedAgentLoop(
         durationMs: 0,
         tokens: 0,
         blocked: true,
-      });
+      };
+      trajectory.push(budgetStep);
+      input.onStep?.(budgetStep);
       break;
     }
 
@@ -243,6 +263,7 @@ export async function runBoundedAgentLoop(
         blocked: true,
       };
       trajectory.push(stepRecord);
+      input.onStep?.(stepRecord);
       priorSummaries.push({
         step: stepNumber,
         phase: stepRecord.phase,
@@ -304,6 +325,7 @@ export async function runBoundedAgentLoop(
         blocked: true,
       };
       trajectory.push(stepRecord);
+      input.onStep?.(stepRecord);
       priorSummaries.push({
         step: stepNumber,
         phase: parsed.phase,
@@ -321,30 +343,66 @@ export async function runBoundedAgentLoop(
 
     // All 5 guardrail layers passed — execute allowlisted tool (agent NEVER mutates incident state directly).
     const allowedTool = toolCheck.ok ? toolCheck.tool : 'propose_attribution';
-    let toolResult: string;
-    const handler = input.tools?.[allowedTool];
-    if (handler) {
-      toolResult = await handler(parsed.args);
-    } else if (allowedTool === 'propose_attribution') {
+    if (allowedTool === 'propose_attribution') {
       proposals.attribution = {
         ...parsed.args,
         evidenceIds: parsed.evidenceIds,
         reusedCorrectionIds: matchedCorrections.map((c) => c.id),
       };
-      toolResult = `Recorded attribution proposal for ${text(parsed.args.controlPlaneObject)}`;
     } else if (allowedTool === 'propose_plan') {
       proposals.plan = {
         ...parsed.args,
         evidenceIds: parsed.evidenceIds,
       };
-      toolResult = `Recorded recovery plan proposal (${text(parsed.args.action)} -> ${text(parsed.args.target)})`;
     } else if (allowedTool === 'open_revert_pr') {
       proposals.revertPrDryRun = {
         ...parsed.args,
         evidenceIds: parsed.evidenceIds,
         mode: 'dry-run-proposal',
       };
+    } else if (allowedTool === 'build_remediation_plan') {
+      proposals.remediationPlan = {
+        ...parsed.args,
+        evidenceIds: parsed.evidenceIds,
+      };
+    } else if (allowedTool === 'execute_runtime_mitigation') {
+      proposals.runtimeMitigation = {
+        ...parsed.args,
+        evidenceIds: parsed.evidenceIds,
+      };
+    } else if (allowedTool === 'propose_code_patch') {
+      proposals.codePatch = {
+        ...parsed.args,
+        evidenceIds: parsed.evidenceIds,
+        mode: 'sandbox-proposal',
+      };
+    } else if (allowedTool === 'propose_git_revert') {
+      proposals.gitRevert = {
+        ...parsed.args,
+        evidenceIds: parsed.evidenceIds,
+        mode: 'dry-run-proposal',
+      };
+    } else if (allowedTool === 'verify_recovery') {
+      proposals.verification = {
+        ...parsed.args,
+        evidenceIds: parsed.evidenceIds,
+      };
+    }
+
+    let toolResult: string;
+    const handler = input.tools?.[allowedTool];
+    if (handler) {
+      toolResult = await handler(parsed.args);
+    } else if (allowedTool === 'propose_attribution') {
+      toolResult = `Recorded attribution proposal for ${text(parsed.args.controlPlaneObject)}`;
+    } else if (allowedTool === 'propose_plan') {
+      toolResult = `Recorded recovery plan proposal (${text(parsed.args.action)} -> ${text(parsed.args.target)})`;
+    } else if (allowedTool === 'open_revert_pr') {
       toolResult = `Prepared dry-run Git Revert PR proposal under key ${text(parsed.args.idempotencyKey)}`;
+    } else if (allowedTool === 'execute_runtime_mitigation') {
+      toolResult = `Prepared runtime mitigation (${text(parsed.args.action)} -> ${text(parsed.args.target)}, dryRun=${parsed.args.dryRun === true ? 'true' : 'false'})`;
+    } else if (allowedTool === 'propose_code_patch') {
+      toolResult = `Recorded code patch proposal for ${text(parsed.args.filePath)} (awaiting sandbox verification)`;
     } else {
       toolResult = `Executed read-only ${allowedTool} against ${input.evidence.length} evidence records`;
     }
@@ -365,6 +423,7 @@ export async function runBoundedAgentLoop(
       blocked: false,
     };
     trajectory.push(stepRecord);
+    input.onStep?.(stepRecord);
     priorSummaries.push({
       step: stepNumber,
       phase: parsed.phase,

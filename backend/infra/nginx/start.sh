@@ -13,6 +13,7 @@ refresh() {
   {
     emit_pool ready_apis "$ready"
     emit_pool read_apis "${ready:-$live}"
+    emit_sticky_pool self_heal_api "${ready:-$live}"
   } > "$pool.next"
   if ! cmp -s "$pool.next" "$pool"; then
     mv "$pool.next" "$pool"
@@ -26,6 +27,24 @@ emit_pool() {
   else
     for host in $2; do echo "server $host:3000 max_fails=1 fail_timeout=3s;"; done
     echo "keepalive 64;"
+  fi
+  echo "}"
+}
+emit_sticky_pool() {
+  echo "upstream $1 {"
+  if [ -z "$2" ]; then
+    echo "server 127.0.0.1:1;"
+  else
+    first=1
+    for host in $2; do
+      if [ "$first" -eq 1 ]; then
+        echo "server $host:3000 max_fails=1 fail_timeout=3s;"
+        first=0
+      else
+        echo "server $host:3000 backup max_fails=1 fail_timeout=3s;"
+      fi
+    done
+    echo "keepalive 32;"
   fi
   echo "}"
 }

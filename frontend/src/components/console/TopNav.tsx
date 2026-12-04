@@ -21,6 +21,7 @@ import {
   SlidersHorizontal,
   Siren,
   Upload,
+  Wrench,
 } from "lucide-react";
 import type { AutonomyLevel, OperatorRole } from "@/lib/types";
 import { useConsole } from "./ConsoleContext";
@@ -31,6 +32,7 @@ export const NAV = [
   { href: "/slo", label: "SLO", icon: Gauge },
   { href: "/attribution", label: "Attribution", icon: GitBranch },
   { href: "/remediation", label: "Remediation", icon: Bot },
+  { href: "/self-heal", label: "Self-Heal", icon: Wrench },
   { href: "/audit", label: "Audit", icon: History },
   { href: "/tests", label: "Tests", icon: ClipboardCheck },
 ] as const;

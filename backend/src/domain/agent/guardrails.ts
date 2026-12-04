@@ -13,6 +13,7 @@ import {
   type AutonomyLevel,
   type GuardContext,
 } from '../safety-chain/guards.js';
+import { RUNTIME_MITIGATION_ACTIONS } from '../ports/driven/self-heal.port.js';
 
 export type GuardrailLayer = 'Input' | 'Tool' | 'Output' | 'Policy' | 'Budget';
 export type GuardrailVerdict = 'ALLOW' | 'FLAGGED' | 'BLOCKED';
@@ -312,8 +313,26 @@ export function runOutputGuardrail(
 }
 
 /** Layer 2 (Tool): Allowlist only, strict schema validation, least privilege, dry-run + idempotency key on writes. */
-const WRITE_TOOLS = new Set<AgentToolName>(['open_revert_pr']);
+const WRITE_TOOLS = new Set<AgentToolName>([
+  'open_revert_pr',
+  'execute_runtime_mitigation',
+  'propose_code_patch',
+  'propose_git_revert',
+]);
 const FORBIDDEN_ARG_PATTERNS = /\b(sh\s+-c|bash\s+-c|kubectl\s+|curl\s+.*\|)/i;
+const FORBIDDEN_PATCH_CODE_PATTERNS =
+  /\b(child_process|execSync|spawnSync|eval\s*\(|new\s+Function|process\.env\b|rm\s+-rf)/i;
+const SENSITIVE_PATH_PATTERNS =
+  /(\.\.|^\/|\.env\b|\.key$|\.crt$|\.pem$|supabase-ca|node_modules|guardrails\.ts|safety-chain|rbac\.ts)/i;
+
+function isSafeRepoSourcePath(filePath: string): boolean {
+  const normalized = filePath.replace(/\\/g, '/').trim();
+  if (!normalized || normalized.length > 200) return false;
+  if (SENSITIVE_PATH_PATTERNS.test(normalized)) return false;
+  return /^(?:backend\/)?(?:src|config)\/[A-Za-z0-9_./-]+\.(?:ts|tsx|js|mjs|yaml|yml|json)$/.test(
+    normalized,
+  );
+}
 
 export function runToolGuardrail(
   tool: string,
@@ -424,8 +443,149 @@ export function runToolGuardrail(
       },
     };
   }
+  if (allowed === 'search_codebase') {
+    if (
+      typeof args.query !== 'string' ||
+      args.query.trim().length < 2 ||
+      args.query.length > 120
+    ) {
+      return {
+        ok: false,
+        decision: {
+          layer: 'Tool',
+          rule: 'tool-arg-schema',
+          verdict: 'BLOCKED',
+          reason: 'search_codebase requires a string "query" (2–120 chars)',
+        },
+      };
+    }
+  }
+  if (allowed === 'inspect_source_context') {
+    if (typeof args.filePath !== 'string' || !isSafeRepoSourcePath(args.filePath)) {
+      return {
+        ok: false,
+        decision: {
+          layer: 'Tool',
+          rule: 'source-path-jail',
+          verdict: 'BLOCKED',
+          reason:
+            'inspect_source_context requires a repo-relative filePath under src/ or config/ and forbids traversal, secrets, or guardrail files',
+        },
+      };
+    }
+  }
+  if (allowed === 'build_remediation_plan') {
+    if (
+      typeof args.rootCause !== 'string' ||
+      !args.rootCause.trim() ||
+      typeof args.strategy !== 'string' ||
+      !args.strategy.trim()
+    ) {
+      return {
+        ok: false,
+        decision: {
+          layer: 'Tool',
+          rule: 'tool-arg-schema',
+          verdict: 'BLOCKED',
+          reason:
+            'build_remediation_plan requires non-empty string "rootCause" and "strategy"',
+        },
+      };
+    }
+  }
+  if (allowed === 'propose_git_revert') {
+    if (
+      typeof args.commitSha !== 'string' ||
+      !/^[A-Za-z0-9._-]{4,64}$/.test(args.commitSha) ||
+      typeof args.reason !== 'string' ||
+      !args.reason.trim()
+    ) {
+      return {
+        ok: false,
+        decision: {
+          layer: 'Tool',
+          rule: 'tool-arg-schema',
+          verdict: 'BLOCKED',
+          reason:
+            'propose_git_revert requires valid "commitSha" (4–64 chars) and non-empty "reason"',
+        },
+      };
+    }
+  }
+  if (allowed === 'execute_runtime_mitigation') {
+    const action = args.action;
+    if (
+      typeof action !== 'string' ||
+      !(RUNTIME_MITIGATION_ACTIONS as readonly string[]).includes(action) ||
+      typeof args.target !== 'string' ||
+      !args.target.trim()
+    ) {
+      return {
+        ok: false,
+        decision: {
+          layer: 'Tool',
+          rule: 'mitigation-allowlist-schema',
+          verdict: 'BLOCKED',
+          reason: `execute_runtime_mitigation requires allowlisted action (${RUNTIME_MITIGATION_ACTIONS.join(', ')}) and non-empty target`,
+        },
+      };
+    }
+  }
+  if (allowed === 'propose_code_patch') {
+    const fp = args.filePath;
+    const orig = args.originalSnippet;
+    const patched = args.patchedSnippet;
+    const explanation = args.explanation;
+    if (typeof fp !== 'string' || !isSafeRepoSourcePath(fp)) {
+      return {
+        ok: false,
+        decision: {
+          layer: 'Tool',
+          rule: 'patch-path-jail',
+          verdict: 'BLOCKED',
+          reason:
+            'propose_code_patch filePath must stay inside src/ and cannot modify .env, guardrails, safety-chain, or rbac files',
+        },
+      };
+    }
+    if (
+      typeof orig !== 'string' ||
+      !orig.trim() ||
+      typeof patched !== 'string' ||
+      !patched.trim() ||
+      typeof explanation !== 'string' ||
+      !explanation.trim()
+    ) {
+      return {
+        ok: false,
+        decision: {
+          layer: 'Tool',
+          rule: 'tool-arg-schema',
+          verdict: 'BLOCKED',
+          reason:
+            'propose_code_patch requires non-empty strings "originalSnippet", "patchedSnippet", and "explanation"',
+        },
+      };
+    }
+    if (FORBIDDEN_PATCH_CODE_PATTERNS.test(patched)) {
+      return {
+        ok: false,
+        decision: {
+          layer: 'Tool',
+          rule: 'forbid-unsafe-patch-code',
+          verdict: 'BLOCKED',
+          reason:
+            'Rejected patch containing forbidden runtime execution or env access primitives (eval/child_process/process.env)',
+        },
+      };
+    }
+  }
 
-  if (WRITE_TOOLS.has(allowed)) {
+  if (
+    allowed === 'open_revert_pr' ||
+    allowed === 'execute_runtime_mitigation' ||
+    allowed === 'propose_git_revert'
+  ) {
     const key = args.idempotencyKey;
     const dryRun = args.dryRun;
     if (typeof key !== 'string' || !/^[A-Za-z0-9._:-]{4,128}$/.test(key)) {
@@ -435,12 +595,25 @@ export function runToolGuardrail(
           layer: 'Tool',
           rule: 'write-requires-idempotency-key',
           verdict: 'BLOCKED',
-          reason:
-            'open_revert_pr requires a valid idempotencyKey (4–128 chars)',
+          reason: `${allowed} requires a valid idempotencyKey (4–128 chars)`,
         },
       };
     }
-    if (dryRun !== true) {
+    if (
+      (allowed === 'open_revert_pr' || allowed === 'propose_git_revert') &&
+      dryRun !== true
+    ) {
+      return {
+        ok: false,
+        decision: {
+          layer: 'Tool',
+          rule: 'write-requires-dry-run',
+          verdict: 'BLOCKED',
+          reason: `${allowed} must execute with dryRun=true during bounded agent proposal phase`,
+        },
+      };
+    }
+    if (allowed === 'execute_runtime_mitigation' && typeof dryRun !== 'boolean') {
       return {
         ok: false,
         decision: {
@@ -448,7 +621,7 @@ export function runToolGuardrail(
           rule: 'write-requires-dry-run',
           verdict: 'BLOCKED',
           reason:
-            'open_revert_pr must execute with dryRun=true during bounded agent proposal phase',
+            'execute_runtime_mitigation requires explicit boolean dryRun',
         },
       };
     }
