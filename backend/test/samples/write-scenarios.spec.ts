@@ -21,6 +21,7 @@ import {
   scenarioM,
   stormAfter,
 } from '../support/phase6-scenarios.js';
+import { scenarioQ } from '../support/phase7-scenarios.js';
 
 const SCENARIOS = {
   A: scenarioA,
@@ -32,6 +33,7 @@ const SCENARIOS = {
   P: scenarioP,
   H: scenarioH,
   M: scenarioM,
+  Q: scenarioQ,
   // Post-action telemetry for POST /incidents/:id/verify (Phase 6).
   'A-after': () => healthyAfter(),
   'H-after': () => outageAfter(),
