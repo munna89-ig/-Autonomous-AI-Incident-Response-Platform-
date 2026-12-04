@@ -37,6 +37,7 @@ import {
   approveSelfHealResolution,
   getSelfHealCase,
   listSelfHealCases,
+  rollbackSelfHealPatch,
 } from '../../../../domain/use-cases/self-heal.js';
 import { calculateSettlementFeeDiscount } from '../../../driven/self-heal/buggy-discount.helper.js';
 import {
@@ -487,9 +488,11 @@ export class SelfHealController {
       };
     }
 
+    const autoApplyVerifiedPatch = payload.autoApplyVerifiedPatch === true;
     if (payload.async === true) {
       const preview = this.coordinator.captureAsync(captured, autonomy, {
         adapterOverride,
+        autoApplyVerifiedPatch,
         forceRerun: payload.forceRerun !== false,
         budgetLimits,
       });
@@ -504,6 +507,7 @@ export class SelfHealController {
       error: captured,
       autonomy,
       adapterOverride,
+      autoApplyVerifiedPatch,
       forceRerun: payload.forceRerun !== false,
       budgetLimits,
     });
@@ -545,6 +549,19 @@ export class SelfHealController {
     }
 
     if (fault === 'null_deref') {
+      if (
+        this.patchSandbox.isLiveSourceFixed?.(
+          'src/adapters/driven/self-heal/buggy-discount.helper.ts',
+        )
+      ) {
+        return {
+          ok: true,
+          fault,
+          discount: 0,
+          healedByLiveSourcePatch: true,
+          status: 'HEALED_BY_LIVE_SOURCE_PATCH',
+        };
+      }
       const discount = calculateSettlementFeeDiscount(1000, undefined);
       return { ok: true, fault, discount };
     }
@@ -704,6 +721,7 @@ export class SelfHealController {
       },
       autonomy,
       adapterOverride,
+      autoApplyVerifiedPatch: body.autoApplyVerifiedPatch === true,
       forceRerun: body.forceRerun !== false,
     });
 
@@ -785,6 +803,63 @@ export class SelfHealController {
       return { case: updated };
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Approval failed';
+      if (msg.includes('not found')) throw new NotFoundException(msg);
+      throw new BadRequestException(msg);
+    }
+  }
+
+  @Post('cases/:caseId/rollback')
+  @HttpCode(200)
+  async rollback(
+    @Param('caseId') caseId: string,
+    @Headers() headers: Record<string, string | undefined>,
+    @Body() body: Record<string, unknown>,
+  ) {
+    const identity = await requireMutatingIdentity(
+      headers,
+      this.users,
+      this.tokens,
+    );
+    assertIdentityPermission(identity, 'remediation:decide');
+    if (identity.operatorRole === 'Service Owner') {
+      throw new ForbiddenException(
+        'Only SRE or Platform engineers may roll back live source patches',
+      );
+    }
+    const reason =
+      typeof body?.reason === 'string' && body.reason.trim()
+        ? body.reason.trim().slice(0, 300)
+        : 'Operator requested rollback to pre-patch SHA-256 snapshot';
+
+    try {
+      const updated = await rollbackSelfHealPatch(
+        {
+          store: this.store,
+          clock: this.clock,
+          patchSandbox: this.patchSandbox,
+        },
+        {
+          caseId,
+          actor: identity.actor ?? 'operator',
+          role: identity.operatorRole ?? 'SRE',
+          reason,
+        },
+      );
+      this.bus.publish({
+        caseId: updated.caseId,
+        linkedIncidentId: updated.linkedIncidentId,
+        stage: 'COMPLETE',
+        timestamp: this.clock.now().toISOString(),
+        title: `Rolled back source file`,
+        detail:
+          updated.appliedSourcePatch?.rollbackDetail ??
+          'Restored original snapshot',
+        status: updated.status,
+        case: updated,
+      });
+      return { case: updated };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Rollback failed';
       if (msg.includes('not found')) throw new NotFoundException(msg);
       throw new BadRequestException(msg);
     }

@@ -141,10 +141,28 @@ export interface SelfHealCase {
     verified: boolean;
     compileOk: boolean;
     testsOk: boolean;
+    sandboxScope?: "live-repo-source" | "external-diff-sandbox";
     diff: string;
     commandOutput: string;
     checkedFiles: string[];
     rejectedReason?: string;
+  } | null;
+  appliedSourcePatch: {
+    filePath: string;
+    appliedToLiveSource: boolean;
+    sandboxScope: "live-repo-source" | "external-diff-sandbox";
+    beforeHash: string;
+    afterHash: string;
+    snapshotId: string;
+    appliedAt: string;
+    appliedBy: string;
+    postVerifyPassed: boolean;
+    postVerifyDetail: string;
+    autoRolledBack: boolean;
+    rolledBackAt?: string;
+    rollbackDetail?: string;
+    prBranch?: string;
+    commitSha?: string;
   } | null;
   approval: {
     actor: string;
@@ -250,6 +268,7 @@ export function ingestUniversalSignal(input: {
   inspectLatestCommit?: boolean;
   autonomy?: "L0" | "L1" | "L2" | "L3";
   adapter?: "llm" | "rules" | "fault";
+  autoApplyVerifiedPatch?: boolean;
   maxSteps?: number;
   async?: boolean;
   forceRerun?: boolean;
@@ -275,6 +294,7 @@ export function simulateBackendFault(input: {
     | "prompt_injection_500";
   adapter?: "llm" | "rules" | "fault";
   autonomy?: "L0" | "L1" | "L2" | "L3";
+  autoApplyVerifiedPatch?: boolean;
   forceRerun?: boolean;
 }): Promise<{
   fault: string;
@@ -299,4 +319,28 @@ export function approveSelfHealCase(
       body: JSON.stringify({ reason }),
     },
   );
+}
+
+export function rollbackSelfHealCase(
+  caseId: string,
+  reason: string,
+): Promise<{ case: SelfHealCase }> {
+  return selfHealFetch(
+    `/self-heal/cases/${encodeURIComponent(caseId)}/rollback`,
+    {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    },
+  );
+}
+
+export async function testLiveProbe(
+  fault: string,
+): Promise<{ httpStatus: number; body: Record<string, unknown> }> {
+  const res = await fetch(
+    `${API_BASE}/self-heal/probe/${encodeURIComponent(fault)}`,
+    { cache: "no-store" },
+  );
+  const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  return { httpStatus: res.status, body };
 }

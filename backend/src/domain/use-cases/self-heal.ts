@@ -17,9 +17,9 @@ import type { Clock } from '../ports/driven/clock.port.js';
 import type { Reasoning } from '../ports/driven/reasoning.port.js';
 import {
   RUNTIME_MITIGATION_ACTIONS,
+  type AppliedSourcePatch,
   type CodePatchProposal,
   type GitRevertProposal,
-  type PatchBranchResult,
   type PatchSandboxPort,
   type PatchVerificationResult,
   type RuntimeHealthSnapshot,
@@ -123,6 +123,7 @@ export interface SelfHealCaseView {
   } | null;
   patchProposal: CodePatchProposal | null;
   patchVerification: PatchVerificationResult | null;
+  appliedSourcePatch: AppliedSourcePatch | null;
   approval: {
     actor: string;
     role: string;
@@ -330,6 +331,7 @@ export function projectSelfHealCase(
         verification: null,
         patchProposal: null,
         patchVerification: null,
+        appliedSourcePatch: null,
         approval: null,
         version: e.version,
       };
@@ -380,6 +382,9 @@ export function projectSelfHealCase(
         patchVerification:
           (p.patchVerification as unknown as PatchVerificationResult | null) ??
           current.patchVerification,
+        appliedSourcePatch:
+          (p.appliedSourcePatch as unknown as AppliedSourcePatch | null) ??
+          current.appliedSourcePatch,
         version: e.version,
       };
     } else if (e.type === 'self_heal.approved') {
@@ -392,6 +397,9 @@ export function projectSelfHealCase(
         verification:
           (p.verification as unknown as SelfHealCaseView['verification']) ??
           current.verification,
+        appliedSourcePatch:
+          (p.appliedSourcePatch as unknown as AppliedSourcePatch | null) ??
+          current.appliedSourcePatch,
         approval: {
           actor: text(p.actor),
           role: text(p.role),
@@ -399,6 +407,25 @@ export function projectSelfHealCase(
           reason: text(p.reason),
           ...(typeof p.prBranch === 'string' ? { prBranch: p.prBranch } : {}),
           ...(typeof p.commitSha === 'string' ? { commitSha: p.commitSha } : {}),
+        },
+        version: e.version,
+      };
+    } else if (e.type === 'self_heal.rolled_back') {
+      view = {
+        ...current,
+        status: 'PATCH_VERIFIED_AWAITING_APPROVAL',
+        appliedSourcePatch: current.appliedSourcePatch
+          ? {
+              ...current.appliedSourcePatch,
+              appliedToLiveSource: false,
+              rolledBackAt: text(p.at),
+              rollbackDetail: text(p.detail),
+            }
+          : null,
+        verification: {
+          causeRemoved: false,
+          symptomResolved: false,
+          detail: text(p.detail),
         },
         version: e.version,
       };
@@ -452,6 +479,7 @@ export async function handleBackendError(
   input: {
     error: CapturedBackendError;
     autonomy?: AutonomyLevel;
+    autoApplyVerifiedPatch?: boolean;
     forceRerun?: boolean;
     budgetLimits?: Partial<AgentBudgetLimits>;
     onProgress?: (event: SelfHealProgressEvent) => void;
@@ -771,7 +799,10 @@ export async function handleBackendError(
         `Verifying patch in isolated sandbox`,
         `Compiling & testing ${proposal.filePath}`,
       );
-      const verification = await deps.patchSandbox.verifyPatch(proposal);
+      const verification = await deps.patchSandbox.verifyPatch(proposal, {
+        rawDiff: normalized.diff,
+        rawPayload: normalized.rawPayload,
+      });
       toolState.patchVerification = verification;
       emit(
         'SANDBOX_RESULT',
@@ -849,6 +880,7 @@ export async function handleBackendError(
   let status: SelfHealCaseStatus = 'NEEDS_REVIEW';
   let mitigation: RuntimeMitigationResult | null = null;
   let verification: SelfHealCaseView['verification'] = null;
+  let appliedSourcePatch: AppliedSourcePatch | null = null;
   let effectiveCategory: BackendErrorCategory = classification.category;
 
   const hasVerifiedPatch = Boolean(toolState.patchVerification?.verified);
@@ -867,18 +899,56 @@ export async function handleBackendError(
   } else if (agentResult.outcome === 'ESCALATED') {
     status = 'ESCALATED';
   } else if (hasVerifiedPatch) {
-    // LLM generated & sandbox-verified a real code or config patch for ANY file!
-    status = 'PATCH_VERIFIED_AWAITING_APPROVAL';
     if (toolState.patchProposal?.filePath.startsWith('config/')) {
       effectiveCategory = 'CONFIG_ERROR';
     } else if (effectiveCategory === 'UNKNOWN') {
       effectiveCategory = 'CODE_BUG';
     }
-    verification = {
-      causeRemoved: true,
-      symptomResolved: Boolean(toolState.patchVerification?.testsOk),
-      detail: `Isolated sandbox verified patch for ${toolState.patchProposal?.filePath ?? 'target'} (compileOk=true, testsOk=${String(toolState.patchVerification?.testsOk)})`,
-    };
+
+    // L3 Guardrailed Auto-Fix: apply sandbox-verified patch to live source with snapshot + auto-rollback!
+    if (
+      autonomy === 'L3' &&
+      input.autoApplyVerifiedPatch === true &&
+      toolState.patchProposal &&
+      toolState.patchVerification?.sandboxScope === 'live-repo-source' &&
+      deps.patchSandbox.applyVerifiedPatch
+    ) {
+      appliedSourcePatch = await deps.patchSandbox.applyVerifiedPatch({
+        caseId: normalized.caseId,
+        proposal: toolState.patchProposal,
+        actor: 'cha-bagan-self-heal(L3)',
+        reason: `Autonomous L3 verified patch apply for ${normalized.caseId}`,
+        rawDiff: normalized.diff,
+      });
+      if (appliedSourcePatch.appliedToLiveSource && appliedSourcePatch.postVerifyPassed) {
+        status = 'RESOLVED_AUTO';
+        verification = {
+          causeRemoved: true,
+          symptomResolved: true,
+          detail: appliedSourcePatch.postVerifyDetail,
+        };
+        emit(
+          'VERIFICATION',
+          `Live Source Patched & Verified`,
+          appliedSourcePatch.postVerifyDetail,
+          { verification },
+        );
+      } else {
+        status = 'NEEDS_REVIEW';
+        verification = {
+          causeRemoved: false,
+          symptomResolved: false,
+          detail: appliedSourcePatch.postVerifyDetail,
+        };
+      }
+    } else {
+      status = 'PATCH_VERIFIED_AWAITING_APPROVAL';
+      verification = {
+        causeRemoved: true,
+        symptomResolved: Boolean(toolState.patchVerification?.testsOk),
+        detail: `Isolated sandbox verified patch for ${toolState.patchProposal?.filePath ?? 'target'} (compileOk=true, testsOk=${String(toolState.patchVerification?.testsOk)})`,
+      };
+    }
   } else if (toolState.gitRevert) {
     effectiveCategory = 'GIT_COMMIT_REGRESSION';
     status = 'AWAITING_APPROVAL';
@@ -981,6 +1051,7 @@ export async function handleBackendError(
           verification,
           patchProposal: toolState.patchProposal,
           patchVerification: toolState.patchVerification,
+          appliedSourcePatch,
         }) as Fields,
       },
     ],
@@ -1075,6 +1146,7 @@ export async function approveSelfHealResolution(
   const at = deps.clock.now().toISOString();
   let mitigation = view.mitigation;
   let verification = view.verification;
+  let appliedSourcePatch = view.appliedSourcePatch;
   let prBranch: string | undefined;
   let commitSha: string | undefined;
 
@@ -1101,14 +1173,28 @@ export async function approveSelfHealResolution(
     view.patchProposal
   ) {
     prBranch = `self-heal/${input.caseId.toLowerCase()}`;
-    if (deps.patchSandbox?.createApprovedPatchBranch) {
-      const branchRes: PatchBranchResult =
-        await deps.patchSandbox.createApprovedPatchBranch({
-          caseId: input.caseId,
-          proposal: view.patchProposal,
-          actor: input.actor,
-          reason: input.reason,
-        });
+    if (deps.patchSandbox?.applyVerifiedPatch) {
+      appliedSourcePatch = await deps.patchSandbox.applyVerifiedPatch({
+        caseId: input.caseId,
+        proposal: view.patchProposal,
+        actor: input.actor,
+        reason: input.reason,
+        rawDiff: view.error.diff,
+      });
+      prBranch = appliedSourcePatch.prBranch ?? prBranch;
+      commitSha = appliedSourcePatch.commitSha;
+      verification = {
+        causeRemoved: appliedSourcePatch.postVerifyPassed,
+        symptomResolved: appliedSourcePatch.postVerifyPassed,
+        detail: appliedSourcePatch.postVerifyDetail,
+      };
+    } else if (deps.patchSandbox?.createApprovedPatchBranch) {
+      const branchRes = await deps.patchSandbox.createApprovedPatchBranch({
+        caseId: input.caseId,
+        proposal: view.patchProposal,
+        actor: input.actor,
+        reason: input.reason,
+      });
       prBranch = branchRes.branch;
       commitSha = branchRes.commitSha || undefined;
       verification = {
@@ -1157,6 +1243,7 @@ export async function approveSelfHealResolution(
           commitSha,
           mitigation,
           verification,
+          appliedSourcePatch,
         }) as Fields,
       },
     ],
@@ -1168,6 +1255,7 @@ export async function approveSelfHealResolution(
           actor: input.actor,
           prBranch: prBranch ?? null,
           commitSha: commitSha ?? null,
+          appliedToLiveSource: Boolean(appliedSourcePatch?.appliedToLiveSource),
         }) as Fields,
       },
     ],
@@ -1183,6 +1271,64 @@ export async function approveSelfHealResolution(
     category: view.category,
     targetStatus: 'RESOLVED',
   }).catch(() => undefined);
+
+  return projectSelfHealCase(input.caseId, await deps.store.read(stream))!;
+}
+
+export async function rollbackSelfHealPatch(
+  deps: Pick<SelfHealDeps, 'store' | 'clock' | 'patchSandbox'>,
+  input: {
+    caseId: string;
+    actor: string;
+    role: string;
+    reason: string;
+  },
+): Promise<SelfHealCaseView> {
+  const stream = `${SELF_HEAL_CASE_PREFIX}${input.caseId}`;
+  const history = await deps.store.read(stream);
+  const view = projectSelfHealCase(input.caseId, history);
+  if (!view) {
+    throw new Error(`Self-heal case ${input.caseId} not found`);
+  }
+  const snapId = view.appliedSourcePatch?.snapshotId;
+  if (!snapId || !view.appliedSourcePatch?.appliedToLiveSource) {
+    throw new Error(
+      `Case ${input.caseId} has no live applied source patch to roll back`,
+    );
+  }
+  if (!deps.patchSandbox.rollbackAppliedPatch) {
+    throw new Error('Patch sandbox adapter does not support rollback');
+  }
+
+  const rolled = await deps.patchSandbox.rollbackAppliedPatch({
+    caseId: input.caseId,
+    snapshotId: snapId,
+    actor: input.actor,
+    reason: input.reason,
+  });
+  const at = deps.clock.now().toISOString();
+
+  await appendWithRetry(
+    deps.store,
+    stream,
+    `sh-rollback-${input.caseId}-${view.version}`,
+    fnv1a(`rollback:${input.caseId}:${snapId}:${at}`),
+    [
+      {
+        type: 'self_heal.rolled_back',
+        payload: asJson({
+          caseId: input.caseId,
+          snapshotId: snapId,
+          filePath: rolled.filePath,
+          actor: input.actor,
+          role: input.role,
+          at,
+          reason: input.reason,
+          detail: rolled.detail,
+        }) as Fields,
+      },
+    ],
+  );
 
   return projectSelfHealCase(input.caseId, await deps.store.read(stream))!;
 }

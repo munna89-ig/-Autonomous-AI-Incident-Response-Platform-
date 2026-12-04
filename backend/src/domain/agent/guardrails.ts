@@ -329,7 +329,7 @@ function isSafeRepoSourcePath(filePath: string): boolean {
   const normalized = filePath.replace(/\\/g, '/').trim();
   if (!normalized || normalized.length > 200) return false;
   if (SENSITIVE_PATH_PATTERNS.test(normalized)) return false;
-  return /^(?:backend\/)?(?:src|config)\/[A-Za-z0-9_./-]+\.(?:ts|tsx|js|mjs|yaml|yml|json)$/.test(
+  return /^(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+\.(?:ts|tsx|js|jsx|mjs|cjs|py|go|java|yaml|yml|json|sql)$/.test(
     normalized,
   );
 }

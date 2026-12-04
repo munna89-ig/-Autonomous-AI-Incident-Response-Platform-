@@ -10,11 +10,11 @@ WORKDIR /app
 ENV NODE_ENV=production
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
-COPY --from=build /app/src ./src
+COPY --chown=node:node --from=build /app/src ./src
 COPY --from=build /app/typeorm ./typeorm
 COPY --from=build /app/tsconfig.json ./tsconfig.json
 COPY --from=build /app/package.json ./package.json
-COPY --from=build /app/config ./config
+COPY --chown=node:node --from=build /app/config ./config
 COPY --from=build /app/fixtures ./fixtures
 USER node
 EXPOSE 3000

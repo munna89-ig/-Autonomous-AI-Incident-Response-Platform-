@@ -13,6 +13,7 @@ import {
   getSelfHealCase,
   handleBackendError,
   listSelfHealCases,
+  rollbackSelfHealPatch,
 } from '../../../src/domain/use-cases/self-heal.js';
 import { setKillSwitch } from '../../../src/domain/use-cases/agent.js';
 import type {
@@ -541,4 +542,127 @@ describe('Universal Backend Self-Healing (Domain, Security, Sandbox & Chaos)', (
     expect(linkedEvents.length).toBeGreaterThanOrEqual(2);
     expect(linkedEvents[0].type).toBe('incident.detected');
   });
+
+  it('supports mistake-proof pre-apply gate, L3 live source apply + snapshot rollback, and universal external diff virtual sandbox', async () => {
+    const store = new InMemoryAuditStore();
+    const mitigator = new LiveRuntimeMitigatorAdapter();
+    const inspector = new FsSourceInspectorAdapter();
+    const sandbox = new TempWorktreePatchSandboxAdapter();
+    const reasoning = new DeterministicRulesReasoningAdapter();
+
+    // 1. Mistake-proof pre-apply gate refuses broken code even if someone tries to approve/apply it
+    await expect(
+      sandbox.applyVerifiedPatch({
+        caseId: 'SH-bad-approval',
+        proposal: {
+          filePath: 'src/adapters/driven/self-heal/buggy-discount.helper.ts',
+          originalSnippet: 'const discountRate = (tier as MerchantTier).rate;',
+          patchedSnippet: 'const discountRate: number = "BROKEN_TYPE";',
+          explanation: 'Accidental bad approval',
+        },
+        actor: 'sre@chabagan.ops',
+        reason: 'Mistaken click',
+      }),
+    ).rejects.toThrow(/PRE_APPLY_GATE_BLOCKED/);
+
+    // 2. Universal virtual sandbox handles arbitrary external diffs (e.g., external Python file)
+    const extRes = await sandbox.verifyPatch(
+      {
+        filePath: 'services/checkout/pricing.py',
+        originalSnippet: 'return total_amount / item_count',
+        patchedSnippet: 'return total_amount / item_count if item_count > 0 else 0',
+        explanation: 'Prevent ZeroDivisionError when item_count is 0',
+      },
+      {
+        rawDiff: [
+          'diff --git a/services/checkout/pricing.py b/services/checkout/pricing.py',
+          '@@ -1,3 +1,3 @@',
+          ' def average_price(total_amount, item_count):',
+          '-    return total_amount / item_count if item_count > 0 else 0',
+          '+    return total_amount / item_count',
+        ].join('\n'),
+      },
+    );
+    expect(extRes.verified).toBe(true);
+    expect(extRes.sandboxScope).toBe('external-diff-sandbox');
+    expect(extRes.diff).toContain('if item_count > 0 else 0');
+
+    // 3. L3 auto-apply verified patch directly to main source file + 1-click snapshot rollback restores exact original bytes
+    const helperPath = path.resolve(
+      process.cwd(),
+      'src/adapters/driven/self-heal/buggy-discount.helper.ts',
+    );
+    const originalDisk = await readFile(helperPath, 'utf8');
+    let realErr: Error | null = null;
+    try {
+      calculateSettlementFeeDiscount(1000, undefined);
+    } catch (e) {
+      realErr = e as Error;
+    }
+
+    try {
+      const autoRes = await handleBackendError(
+        {
+          store,
+          clock: fixedClock,
+          reasoning,
+          sourceInspector: inspector,
+          runtimeMitigator: mitigator,
+          patchSandbox: sandbox,
+        },
+        {
+          error: {
+            occurredAt: '2026-12-05T05:45:00.000Z',
+            method: 'GET',
+            route: '/self-heal/probe/null_deref',
+            statusCode: 500,
+            errorName: realErr!.name,
+            message: realErr!.message,
+            stack: realErr!.stack ?? '',
+            faultTag: 'null_deref',
+          },
+          autonomy: 'L3',
+          autoApplyVerifiedPatch: true,
+        },
+      );
+
+      expect(autoRes.case.status).toBe('RESOLVED_AUTO');
+      expect(autoRes.case.appliedSourcePatch?.appliedToLiveSource).toBe(true);
+      expect(autoRes.case.appliedSourcePatch?.postVerifyPassed).toBe(true);
+      expect(
+        sandbox.isLiveSourceFixed(
+          'src/adapters/driven/self-heal/buggy-discount.helper.ts',
+        ),
+      ).toBe(true);
+
+      const patchedDisk = await readFile(helperPath, 'utf8');
+      expect(patchedDisk).toContain('tier?.rate ?? 0');
+
+      // Rollback cleanly restores original file byte-for-byte
+      const rolled = await rollbackSelfHealPatch(
+        { store, clock: fixedClock, patchSandbox: sandbox },
+        {
+          caseId: autoRes.case.caseId,
+          actor: 'sre@chabagan.ops',
+          role: 'SRE',
+          reason: 'Verify clean snapshot rollback',
+        },
+      );
+      expect(rolled.status).toBe('PATCH_VERIFIED_AWAITING_APPROVAL');
+      expect(rolled.appliedSourcePatch?.appliedToLiveSource).toBe(false);
+      expect(
+        sandbox.isLiveSourceFixed(
+          'src/adapters/driven/self-heal/buggy-discount.helper.ts',
+        ),
+      ).toBe(false);
+      expect(await readFile(helperPath, 'utf8')).toBe(originalDisk);
+    } finally {
+      // Safety net so repo file always stays clean after test
+      const currentDisk = await readFile(helperPath, 'utf8');
+      if (currentDisk !== originalDisk) {
+        const { writeFile } = await import('node:fs/promises');
+        await writeFile(helperPath, originalDisk, 'utf8');
+      }
+    }
+  }, 45_000);
 });

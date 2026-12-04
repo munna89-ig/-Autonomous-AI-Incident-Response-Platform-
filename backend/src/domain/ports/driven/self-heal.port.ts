@@ -95,6 +95,24 @@ export interface CodePatchProposal {
   regressionTestHint?: string;
 }
 
+export interface AppliedSourcePatch {
+  filePath: string;
+  appliedToLiveSource: boolean;
+  sandboxScope: 'live-repo-source' | 'external-diff-sandbox';
+  beforeHash: string;
+  afterHash: string;
+  snapshotId: string;
+  appliedAt: string;
+  appliedBy: string;
+  postVerifyPassed: boolean;
+  postVerifyDetail: string;
+  autoRolledBack: boolean;
+  rolledBackAt?: string;
+  rollbackDetail?: string;
+  prBranch?: string;
+  commitSha?: string;
+}
+
 export interface GitRevertProposal {
   commitSha: string;
   reason: string;
@@ -116,6 +134,7 @@ export interface PatchVerificationResult {
   verified: boolean;
   compileOk: boolean;
   testsOk: boolean;
+  sandboxScope?: 'live-repo-source' | 'external-diff-sandbox';
   diff: string;
   commandOutput: string;
   checkedFiles: string[];
@@ -130,7 +149,24 @@ export interface PatchBranchResult {
 }
 
 export interface PatchSandboxPort {
-  verifyPatch(proposal: CodePatchProposal): Promise<PatchVerificationResult>;
+  verifyPatch(
+    proposal: CodePatchProposal,
+    context?: { rawDiff?: string; rawPayload?: string },
+  ): Promise<PatchVerificationResult>;
+  applyVerifiedPatch?(input: {
+    caseId: string;
+    proposal: CodePatchProposal;
+    actor: string;
+    reason: string;
+    rawDiff?: string;
+  }): Promise<AppliedSourcePatch>;
+  rollbackAppliedPatch?(input: {
+    caseId: string;
+    snapshotId: string;
+    actor: string;
+    reason: string;
+  }): Promise<{ rolledBack: boolean; filePath: string; detail: string }>;
+  isLiveSourceFixed?(filePath: string): boolean;
   createApprovedPatchBranch?(input: {
     caseId: string;
     proposal: CodePatchProposal;

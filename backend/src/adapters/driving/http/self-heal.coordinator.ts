@@ -62,6 +62,7 @@ export class SelfHealCoordinator {
     autonomy: AutonomyLevel = 'L3',
     opts?: {
       adapterOverride?: 'llm' | 'rules' | 'fault';
+      autoApplyVerifiedPatch?: boolean;
       forceRerun?: boolean;
       budgetLimits?: Partial<AgentBudgetLimits>;
     },
@@ -79,6 +80,7 @@ export class SelfHealCoordinator {
       error,
       autonomy,
       adapterOverride: opts?.adapterOverride,
+      autoApplyVerifiedPatch: opts?.autoApplyVerifiedPatch,
       forceRerun: opts?.forceRerun ?? false,
       budgetLimits: opts?.budgetLimits,
     })
@@ -100,6 +102,7 @@ export class SelfHealCoordinator {
     error: CapturedBackendError;
     autonomy?: AutonomyLevel;
     adapterOverride?: 'llm' | 'rules' | 'fault';
+    autoApplyVerifiedPatch?: boolean;
     forceRerun?: boolean;
     budgetLimits?: Partial<AgentBudgetLimits>;
   }): Promise<{
@@ -121,6 +124,7 @@ export class SelfHealCoordinator {
       {
         error: input.error,
         autonomy: input.autonomy ?? 'L3',
+        autoApplyVerifiedPatch: input.autoApplyVerifiedPatch,
         forceRerun: input.forceRerun,
         budgetLimits: input.budgetLimits,
         onProgress: (event) => this.bus.publish(event),

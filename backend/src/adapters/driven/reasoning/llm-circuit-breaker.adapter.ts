@@ -212,7 +212,7 @@ export class LlmCircuitBreakerReasoningAdapter implements Reasoning {
               '2. PLAN: Call build_remediation_plan with your diagnosed rootCause, blastRadius, strategy, ordered steps, rollbackPlan, and verificationCheck.',
               '3. ACT:',
               '   - Runtime / Infra / Overload / Dependency failure -> call execute_runtime_mitigation (dryRun=true, valid idempotencyKey).',
-              '   - Code or Config bug (ANY file in src/ or config/) -> inspect the file first, then call propose_code_patch with verbatim originalSnippet (strip leading "  12 | " gutter!) and minimal fixed patchedSnippet. If sandbox returns verified=false, inspect the error and refine once.',
+              '   - Code or Config bug (local src/ or config/ OR external diff from another repo) -> inspect the file (if local) or the diff, then call propose_code_patch with verbatim originalSnippet (strip leading "  12 | " gutter!) and minimal fixed patchedSnippet (for local files omit leading "backend/" prefix, e.g. "src/..." or "config/..."). If sandbox returns verified=false, inspect the error and refine once.',
               '   - Bad Git commit regression -> inspect commit via inspect_git_commits, then call propose_git_revert (dryRun=true) or propose_code_patch.',
               '4. FINISH: Once your plan + mitigation/patch/revert is recorded (or by step 6), set done=true. Never invent evidenceIds or probabilities.',
             ].join('\n')
