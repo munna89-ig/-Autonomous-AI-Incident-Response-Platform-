@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 import {
   cp,
   mkdir,
@@ -272,21 +273,32 @@ export class TempWorktreePatchSandboxAdapter implements PatchSandboxPort {
         path.join(this.backendRoot, 'package.json'),
         path.join(tmpDir, 'package.json'),
       );
+      // Windows only lets administrators create 'dir' symlinks (EPERM);
+      // a junction needs no privilege and is what Windows uses for folders.
+      const linkType = process.platform === 'win32' ? 'junction' : 'dir';
       await symlink(
         path.join(this.backendRoot, 'node_modules'),
         path.join(tmpDir, 'node_modules'),
-        'dir',
+        linkType,
       );
       await symlink(
         path.join(this.backendRoot, 'typeorm'),
         path.join(tmpDir, 'typeorm'),
-        'dir',
+        linkType,
       ).catch(() => undefined);
 
-      const tscBin = path.join(this.backendRoot, 'node_modules', '.bin', 'tsc');
+      // Run the TypeScript compiler through node itself: node_modules/.bin/tsc
+      // is a shell script that execFile cannot start on Windows.
+      const tscJs = path.join(
+        this.backendRoot,
+        'node_modules',
+        'typescript',
+        'bin',
+        'tsc',
+      );
       const compileRes = await this.runner(
-        tscBin,
-        ['--noEmit', '-p', 'tsconfig.json'],
+        process.execPath,
+        [tscJs, '--noEmit', '-p', 'tsconfig.json'],
         tmpDir,
       );
       if (!compileRes.ok) {
@@ -307,8 +319,9 @@ export class TempWorktreePatchSandboxAdapter implements PatchSandboxPort {
         const outDir = path.join(tmpDir, 'dist-check');
         await mkdir(outDir, { recursive: true });
         const emitRes = await this.runner(
-          tscBin,
+          process.execPath,
           [
+            tscJs,
             '--ignoreConfig',
             '--module',
             'NodeNext',
@@ -332,7 +345,7 @@ export class TempWorktreePatchSandboxAdapter implements PatchSandboxPort {
             [
               '--input-type=module',
               '-e',
-              `import { calculateSettlementFeeDiscount } from ${JSON.stringify(builtHelper)};
+              `import { calculateSettlementFeeDiscount } from ${JSON.stringify(pathToFileURL(builtHelper).href)};
                const r1 = calculateSettlementFeeDiscount(1000, undefined);
                const r2 = calculateSettlementFeeDiscount(1000, { name: 'gold', rate: 0.05 });
                if (typeof r1 !== 'number' || Number.isNaN(r1) || r2 !== 50) {
