@@ -21,24 +21,76 @@ export function adapterConfig() {
   );
   const telemetry = process.env.TELEMETRY_ADAPTER ?? v.telemetry;
   if (
-    telemetry !== 'fixture' ||
+    !['fixture', 'live'].includes(telemetry) ||
     v.persistence !== 'typeorm' ||
     v.notifications !== 'in-app'
   )
     throw new Error(
-      'Phase 1 requires fixture telemetry, TypeORM and in-app notifications',
+      'Expected fixture or live telemetry, TypeORM and in-app notifications',
     );
   const fixtureDirectory = process.env.FIXTURE_DIRECTORY ?? v.fixtureDirectory;
   if (typeof fixtureDirectory !== 'string' || !fixtureDirectory.trim())
     throw new Error('Missing fixtureDirectory');
   return {
     fixtureDirectory,
-    telemetry,
+    telemetry: telemetry as 'fixture' | 'live',
     persistence: v.persistence,
     notifications: v.notifications,
     reasoning: process.env.REASONING_ADAPTER ?? v.reasoning,
     changeEvents: v.changeEvents,
     remediation: v.remediation,
+  };
+}
+
+const ENDPOINT_ENV: Record<string, string> = {
+  prometheus: 'PROMETHEUS_URL',
+  collectorExport: 'COLLECTOR_EXPORT_URL',
+  collectorHealth: 'COLLECTOR_HEALTH_URL',
+  loki: 'LOKI_URL',
+  tempo: 'TEMPO_URL',
+};
+
+export function liveTelemetryConfig() {
+  const v = document(
+    process.env.ADAPTER_CONFIG_PATH ?? 'config/adapters.config.yaml',
+  );
+  const endpoints: Record<string, string> = {};
+  for (const [key, env] of Object.entries(ENDPOINT_ENV)) {
+    const url = process.env[env] ?? v.endpoints?.[key];
+    if (typeof url !== 'string' || !URL.canParse(url))
+      throw new Error(`Invalid telemetry endpoint ${key}`);
+    endpoints[key] = url;
+  }
+  const q = v.liveQuery ?? {};
+  const num = (x: unknown, d: number) =>
+    typeof x === 'number' && x > 0 ? x : d;
+  const probeInterval = Number(process.env.TELEMETRY_PROBE_INTERVAL_MS);
+  return {
+    endpoints,
+    publicLinks: {
+      prometheus:
+        process.env.PROMETHEUS_PUBLIC_URL ??
+        v.publicLinks?.prometheus ??
+        endpoints.prometheus,
+      loki:
+        process.env.LOKI_PUBLIC_URL ?? v.publicLinks?.loki ?? endpoints.loki,
+      tempo:
+        process.env.TEMPO_PUBLIC_URL ?? v.publicLinks?.tempo ?? endpoints.tempo,
+    } as { prometheus: string; loki: string; tempo: string },
+    http: {
+      maxConcurrent: num(q.maxConcurrent, 4),
+      minIntervalMs: num(q.minIntervalMs, 100),
+      timeoutMs: num(q.timeoutMs, 3000),
+      maxBytes: num(q.maxBytes, 5 * 1024 * 1024),
+      breakerFailures: num(q.breakerFailures, 3),
+      breakerCooldownMs: num(q.breakerCooldownMs, 15000),
+      maxQueue: num(q.maxQueue, 32),
+    },
+    probe: {
+      intervalMs:
+        probeInterval > 0 ? probeInterval : num(v.probe?.intervalMs, 15000),
+      failuresToOpen: num(v.probe?.failuresToOpen, 2),
+    },
   };
 }
 

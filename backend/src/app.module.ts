@@ -8,8 +8,10 @@ import { CatalogController } from './adapters/driving/http/controllers/catalog.c
 import { TelemetryController } from './adapters/driving/http/controllers/telemetry.controller.js';
 import { AuditController } from './adapters/driving/http/controllers/audit.controller.js';
 import { SloController } from './adapters/driving/http/controllers/slo.controller.js';
+import { CorrelationController } from './adapters/driving/http/controllers/correlation.controller.js';
+import { TelemetryModule } from './telemetry.module.js';
 @Module({
-  imports: [PersistenceModule],
+  imports: [PersistenceModule, TelemetryModule],
   controllers: [
     AppController,
     HealthController,
@@ -17,6 +19,7 @@ import { SloController } from './adapters/driving/http/controllers/slo.controlle
     TelemetryController,
     AuditController,
     SloController,
+    CorrelationController,
   ],
   providers: [AppService],
 })

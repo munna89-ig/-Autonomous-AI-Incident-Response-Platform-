@@ -5,6 +5,7 @@ export type * from './ports/driven/clock.port.js';
 export type * from './ports/driven/metrics-query.port.js';
 export type * from './ports/driven/log-query.port.js';
 export type * from './ports/driven/trace-query.port.js';
+export type * from './ports/driven/telemetry-probe.port.js';
 export type * from './ports/driven/change-event.port.js';
 export type * from './ports/driven/reasoning.port.js';
 export type * from './ports/driven/remediation.port.js';

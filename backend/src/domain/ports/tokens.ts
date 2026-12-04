@@ -4,4 +4,8 @@ export const TOKENS = {
   queue: Symbol('NotificationQueue'),
   clock: Symbol('Clock'),
   catalog: Symbol('CatalogQuery'),
+  metrics: Symbol('MetricsQuery'),
+  logs: Symbol('LogQuery'),
+  traces: Symbol('TraceQuery'),
+  probe: Symbol('TelemetryProbe'),
 } as const;

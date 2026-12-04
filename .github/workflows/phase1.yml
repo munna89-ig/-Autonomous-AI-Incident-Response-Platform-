@@ -44,6 +44,35 @@ jobs:
           curl --retry 20 --retry-all-errors --retry-delay 2 -fsS http://localhost:3200/ready
           curl --retry 20 --retry-all-errors --retry-delay 2 -fsS http://localhost:9090/-/ready
           docker compose exec -T otel /otelcol-contrib validate --config=/etc/otelcol/config.yaml
+      - name: Phase 3 live evidence links and 90-second collector outage
+        run: |
+          status() { curl -fsS http://localhost:8080/telemetry/status; }
+          for attempt in $(seq 1 40); do
+            status | jq -e '.telemetry == "live" and .mode == "normal"' && break
+            sleep 2
+          done
+          status | jq -e '.telemetry == "live" and .mode == "normal"'
+          ev=$(curl -fsS 'http://localhost:8080/telemetry/evidence?service=gateway-edge')
+          echo "$ev" | jq '{mode, metrics: .metrics.query, logs: .logs.query, traces: .traces.search.query, gaps}'
+          # Every evidence query link must open a real backend query.
+          for path in .metrics.query.link .logs.query.link .traces.search.query.link; do
+            link=$(echo "$ev" | jq -r "$path")
+            echo "open $link"
+            curl -fsS -o /dev/null "$link"
+          done
+          docker compose stop otel
+          sleep 90
+          status | jq -e '.mode == "degraded" and (.down | index("collector")) and (.labels[0] | test("OTel Collector"))'
+          curl -fsS http://localhost:8080/services | jq -e 'length == 8'
+          docker compose start otel
+          for attempt in $(seq 1 30); do
+            status | jq -e '.mode == "normal"' && break
+            sleep 2
+          done
+          status | jq '.outages'
+          status | jq -e '.mode == "normal" and ([.outages[] | select(.source == "collector")] | length == 1 and .[0].end != null and .[0].durationSeconds >= 75)'
+      - name: Failover checks
+        run: |
           docker compose stop api-1
           curl --retry 10 --retry-all-errors --retry-delay 1 -fsS http://localhost:8080/readyz
           docker compose stop worker

@@ -1,14 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { sloConfig, sloPolicy } from '../../../src/config/config.loader.js';
-import type {
-  AppendCommand,
-  AuditStore,
-} from '../../../src/domain/ports/driven/audit-store.port.js';
-import type {
-  Fields,
-  RecordedEvent,
-} from '../../../src/domain/entities/audit-event.entity.js';
+import type { Fields } from '../../../src/domain/entities/audit-event.entity.js';
 import { counterIncreases } from '../../../src/domain/slo/counters.js';
 import {
   activeCanary,
@@ -24,6 +17,7 @@ import {
   StreamNotFoundError,
 } from '../../../src/domain/use-cases/slo-evaluation.js';
 import { decode, policy, scenarioA } from '../../support/scenarios.js';
+import { MemoryStore } from '../../support/memory-store.js';
 import { stringify } from 'yaml';
 
 describe('exclusion specifications', () => {
@@ -126,22 +120,6 @@ it('loads the repository SLO configuration into a policy', () => {
   });
   expect(p).not.toHaveProperty('services');
 });
-
-class MemoryStore implements AuditStore {
-  streams = new Map<string, RecordedEvent[]>();
-  appends = 0;
-  async append(c: AppendCommand) {
-    this.appends++;
-    const list = this.streams.get(c.stream) ?? [];
-    for (const e of c.events)
-      list.push({ ...e, version: list.length + 1, recordedAt: new Date() });
-    this.streams.set(c.stream, JSON.parse(JSON.stringify(list)));
-    return c.result;
-  }
-  async read(stream: string) {
-    return this.streams.get(stream) ?? [];
-  }
-}
 
 describe('evaluation from the event store', () => {
   it('replays stored events and re-evaluates under a new objective without re-importing', async () => {

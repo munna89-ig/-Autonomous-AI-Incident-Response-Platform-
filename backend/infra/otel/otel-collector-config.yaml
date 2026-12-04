@@ -1,3 +1,6 @@
+extensions:
+  # Probed by the platform worker; a stopped collector flips the platform to labelled degraded mode.
+  health_check: { endpoint: "0.0.0.0:13133" }
 receivers:
   otlp:
     protocols:
@@ -14,23 +17,51 @@ processors:
   batch: {}
   resource:
     attributes: [{ key: deployment.environment.name, value: local, action: insert }]
+  # Semantic-convention normalization: legacy attribute names are rewritten to current ones.
   transform:
     error_mode: ignore
     trace_statements:
       - context: span
         statements:
           - 'set(attributes["http.response.status_code"], attributes["http.status_code"]) where attributes["http.response.status_code"] == nil and attributes["http.status_code"] != nil'
+          - 'set(attributes["http.request.method"], attributes["http.method"]) where attributes["http.request.method"] == nil and attributes["http.method"] != nil'
+          - 'set(attributes["server.address"], attributes["net.peer.name"]) where attributes["server.address"] == nil and attributes["net.peer.name"] != nil'
+          - 'delete_key(attributes, "http.status_code")'
+          - 'delete_key(attributes, "http.method")'
+          - 'delete_key(attributes, "net.peer.name")'
+    metric_statements:
+      - context: datapoint
+        statements:
+          - 'set(attributes["http.response.status_code"], attributes["http.status_code"]) where attributes["http.response.status_code"] == nil and attributes["http.status_code"] != nil'
+          - 'delete_key(attributes, "http.status_code")'
+    log_statements:
+      - context: log
+        statements:
+          - 'set(attributes["http.response.status_code"], attributes["http.status_code"]) where attributes["http.response.status_code"] == nil and attributes["http.status_code"] != nil'
+          - 'delete_key(attributes, "http.status_code")'
+  # Keep every error trace and every 5xx; keep 1% of the rest. A single collector
+  # instance sees whole traces; scaling out needs a trace-ID load-balancing tier.
   tail_sampling:
     decision_wait: 5s
     policies:
       - { name: errors, type: status_code, status_code: { status_codes: [ERROR] } }
+      - { name: server-errors, type: numeric_attribute, numeric_attribute: { key: http.response.status_code, min_value: 500, max_value: 599 } }
       - { name: sample, type: probabilistic, probabilistic: { sampling_percentage: 1 } }
 exporters:
+  # Backup metric path: read directly by the platform when Prometheus is unavailable.
   prometheus: { endpoint: "0.0.0.0:8889" }
-  otlp/tempo: { endpoint: "tempo:4317", tls: { insecure: true } }
-  otlphttp/loki: { endpoint: "http://loki:3100/otlp" }
+  otlp/tempo:
+    endpoint: "tempo:4317"
+    tls: { insecure: true }
+    retry_on_failure: { enabled: true, max_elapsed_time: 300s }
+    sending_queue: { enabled: true, queue_size: 5000 }
+  otlphttp/loki:
+    endpoint: "http://loki:3100/otlp"
+    retry_on_failure: { enabled: true, max_elapsed_time: 300s }
+    sending_queue: { enabled: true, queue_size: 5000 }
 service:
+  extensions: [health_check]
   pipelines:
-    metrics: { receivers: [otlp, prometheus], processors: [memory_limiter, resource, batch], exporters: [prometheus] }
-    logs: { receivers: [otlp], processors: [memory_limiter, resource, batch], exporters: [otlphttp/loki] }
+    metrics: { receivers: [otlp, prometheus], processors: [memory_limiter, resource, transform, batch], exporters: [prometheus] }
+    logs: { receivers: [otlp], processors: [memory_limiter, resource, transform, batch], exporters: [otlphttp/loki] }
     traces: { receivers: [otlp], processors: [memory_limiter, resource, transform, tail_sampling, batch], exporters: [otlp/tempo] }

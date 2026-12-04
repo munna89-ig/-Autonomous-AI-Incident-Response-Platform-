@@ -37,10 +37,15 @@ export interface Evidence {
   source: string;
   timestamp: string;
   attributes: Fields;
+  /** URL that re-runs the query producing this record in the backend's own UI/API. */
+  link?: string;
 }
 export interface EvidenceResult {
   records: Evidence[];
   gaps: string[];
+  /** Which adapter answered, e.g. prometheus or collector-export (failover). */
+  servedBy?: string;
+  query?: { language: string; text: string; link: string };
 }
 export interface Fixture {
   source: string;

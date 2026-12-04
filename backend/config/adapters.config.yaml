@@ -1,3 +1,5 @@
+# fixture: evidence comes from imported fixture streams only.
+# live: query Prometheus / Loki / Tempo and probe the collector (TELEMETRY_ADAPTER overrides).
 telemetry: fixture
 changeEvents: fixture
 reasoning: rules
@@ -7,5 +9,23 @@ notifications: in-app
 fixtureDirectory: fixtures
 endpoints:
   prometheus: http://prometheus:9090
+  collectorExport: http://otel:8889
+  collectorHealth: http://otel:13133
   loki: http://loki:3100
   tempo: http://tempo:3200
+# Base URLs written into evidence links so an operator's browser can open the query.
+publicLinks:
+  prometheus: http://localhost:9090
+  loki: http://localhost:3100
+  tempo: http://localhost:3200
+liveQuery:
+  maxConcurrent: 4
+  minIntervalMs: 100
+  timeoutMs: 3000
+  maxBytes: 5242880
+  breakerFailures: 3
+  breakerCooldownMs: 15000
+  maxQueue: 32
+probe:
+  intervalMs: 15000
+  failuresToOpen: 2
