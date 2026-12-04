@@ -176,8 +176,18 @@ describe('safety chain guards', () => {
   });
 
   it('runs all 8 guards in order and executes when every guard passes', () => {
+    const unapproved = evaluateAction({
+      ...base,
+      facts: facts([write(120, 'rafiq', 'human')]),
+    });
+    expect(unapproved.decision).toBe('await-approval');
+    expect(unapproved.guards[7].reason).toMatch(
+      /revert PR merges only with a human approval/,
+    );
     const r = evaluateAction({
       ...base,
+      approval: 'approved',
+      approvedBy: 'sre.alice',
       facts: facts([write(120, 'rafiq', 'human')]),
     });
     expect(r.guards.map((g) => g.guard)).toEqual([
@@ -541,7 +551,7 @@ describe('API validation order and the three 409s', () => {
 
   it('open is idempotent per key and validates in the same order', async () => {
     const h = harness();
-    const stream = await h.load(scenarioJ());
+    const stream = await h.load(scenarioE());
     const a = await h.open(stream, { autonomy: 'L3' });
     expect(a.result.status).toBe('EXECUTING');
     const b = await h.open(stream, { autonomy: 'L3' });

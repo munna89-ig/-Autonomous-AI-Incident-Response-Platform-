@@ -522,10 +522,19 @@ export function handleCommand(
       });
       break;
     }
-    case 'closure':
+    case 'closure': {
       events.push(ev.decision('closure', decision('closed')));
+      const budget = (view.verification?.budget ?? null) as Fields | null;
+      events.push({
+        type: 'budget.recorded',
+        payload: budget ?? {
+          consumedFraction: null,
+          note: 'no SLI measurement recorded',
+        },
+      });
       move('RESOLVED', `closed by ${v.actor.name}`);
       break;
+    }
     case 'autonomy':
       events.push(ev.decision('autonomy', decision(text(v.body.level))));
       break;
@@ -537,6 +546,9 @@ export function handleCommand(
     previousStatus: view.status,
     actor: v.actor.name,
     role: v.actor.role,
+    ...(command === 'closure'
+      ? { errorBudgetConsumed: (view.verification?.budget ?? null) as Json }
+      : {}),
   };
   events.push(ev.accepted(command, v.key, v.fingerprint, result));
   messages.push({ type: 'incident.updated', payload: result });

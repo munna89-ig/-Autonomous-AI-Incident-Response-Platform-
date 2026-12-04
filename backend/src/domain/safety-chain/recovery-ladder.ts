@@ -25,6 +25,7 @@ export type ActionMechanism =
   | 'flag-rollback'
   | 'pod-quarantine'
   | 'canary-abort'
+  | 'load-shed'
   | 'page-owner';
 
 export interface RecoveryAction {

@@ -69,6 +69,22 @@ export interface IncidentView {
   decision: string | null;
   escalation: { reason: string; guard?: string; evidence: string[] } | null;
   dispatched: string[];
+  /** Phase 6: executed actions by idempotency key (one effect each). */
+  applied: Record<
+    string,
+    {
+      step: number;
+      mechanism: string;
+      outcome: string;
+      effect: Fields;
+      result: Fields;
+    }
+  >;
+  replays: number;
+  saga: { name: string; status: string; at: string; detail: Fields }[];
+  prediction: Fields | null;
+  verification: Fields | null;
+  budget: Fields | null;
   recoveryVerified: boolean;
   commands: Record<
     string,
@@ -203,7 +219,21 @@ function summary(e: DomainEvent): string {
     case 'action.dispatched':
       return `dispatched step ${text(p.step)} (${text(p.mechanism)}) key ${text(p.idempotencyKey)}`;
     case 'recovery.verified':
-      return 'recovery verified';
+      return `recovery verified: cause_removed=${text((p.causeRemoved as Fields)?.value)}, symptom_resolved=${text((p.symptomResolved as Fields)?.value)}`;
+    case 'recovery.checked':
+      return `recovery check: cause_removed=${text((p.causeRemoved as Fields)?.value)}, symptom_resolved=${text((p.symptomResolved as Fields)?.value)} (${text(p.verdict)})`;
+    case 'action.applied':
+      return `applied step ${text(p.step)} (${text(p.mechanism)}): ${text(p.outcome)}`;
+    case 'action.replayed':
+      return `action_replayed: key ${text(p.idempotencyKey)} already applied; original outcome returned, no second effect`;
+    case 'saga.step':
+      return `saga ${text(p.name)} ${text(p.status)}${p.reason ? `: ${text(p.reason)}` : ''}`;
+    case 'saga.compensated':
+      return `compensation for ${text(p.step)}: ${p.ok ? 'done' : 'FAILED'}`;
+    case 'regression.predicted':
+      return `regression predicted at ${text(p.at)}: ${text(p.reason)}`;
+    case 'budget.recorded':
+      return `error budget consumed: ${text(p.consumedFraction)} of the period budget`;
     case 'command.accepted':
       return `command ${text(p.command)} accepted (key ${text(p.idempotencyKey)})`;
     default:
@@ -239,6 +269,12 @@ export function project(
         decision: null,
         escalation: null,
         dispatched: [],
+        applied: {},
+        replays: 0,
+        saga: [],
+        prediction: null,
+        verification: null,
+        budget: null,
         recoveryVerified: false,
         commands: {},
         timeline: [],
@@ -268,6 +304,8 @@ export function project(
         v.blastRadius = p.blastRadius as Fields;
         break;
       case 'plan.proposed':
+        // A new plan needs its own human decision.
+        if (v.plan.length) v.decisions.plan = null;
         v.plan = p.actions as unknown as RecoveryAction[];
         v.facts = p.facts as unknown as SafetyFacts;
         break;
@@ -304,6 +342,45 @@ export function project(
         break;
       case 'recovery.verified':
         v.recoveryVerified = true;
+        v.verification = p;
+        break;
+      case 'recovery.checked':
+        v.verification = p;
+        break;
+      case 'action.applied':
+        v.applied[text(p.idempotencyKey)] = {
+          step: Number(p.step),
+          mechanism: text(p.mechanism),
+          outcome: text(p.outcome),
+          effect: (p.effect ?? {}) as Fields,
+          result: (p.result ?? {}) as Fields,
+        };
+        break;
+      case 'action.replayed':
+        v.replays += 1;
+        break;
+      case 'saga.step':
+      case 'saga.compensated':
+        v.saga.push({
+          name: text(p.name ?? p.step),
+          status:
+            e.type === 'saga.compensated'
+              ? p.ok
+                ? 'compensated'
+                : 'compensation-failed'
+              : text(p.status),
+          at:
+            e.recordedAt instanceof Date
+              ? e.recordedAt.toISOString()
+              : text(e.recordedAt),
+          detail: p,
+        });
+        break;
+      case 'regression.predicted':
+        v.prediction = p;
+        break;
+      case 'budget.recorded':
+        v.budget = p;
         break;
       case 'command.accepted':
         v.commands[text(p.idempotencyKey)] = {

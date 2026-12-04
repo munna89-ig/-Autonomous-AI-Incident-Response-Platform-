@@ -278,6 +278,11 @@ class HumanApproval extends Guard {
     const needed = prior.filter((r) => r.verdict === 'require-approval');
     if (ctx.approval === 'rejected')
       return { verdict: 'block' as const, reason: 'a human rejected the plan' };
+    if (ctx.action.mechanism === 'git-revert-pr' && ctx.approval !== 'approved')
+      return {
+        verdict: 'require-approval' as const,
+        reason: `a revert PR merges only with a human approval (R11)${needed.length ? `; also required by ${needed.map((r) => r.guard).join(', ')}` : ''}`,
+      };
     if (!needed.length) return pass('no guard requires approval');
     if (ctx.approval === 'approved')
       return pass(
