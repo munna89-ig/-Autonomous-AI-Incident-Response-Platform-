@@ -339,6 +339,7 @@ describe('User entity, authentication & RBAC matrix', () => {
       undefined as never,
       clock,
       h.gateway,
+      { mode: 'rules', describe: () => ({ adapter: 'rules' }) } as never,
       repo,
       tokens,
     );
@@ -463,6 +464,7 @@ describe('User entity, authentication & RBAC matrix', () => {
         describe: () => ({ adapter: 'rules' }),
         infer: async () => ({ summary: 'test', confidence: 0.8, recommendedStep: 1 }),
       } as never,
+      { record: async () => undefined, summary: async () => ({}) } as never,
       repo,
       tokens,
     );
