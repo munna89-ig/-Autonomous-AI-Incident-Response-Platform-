@@ -4,7 +4,7 @@
 | --- | --- | --- |
 | 1 | Domain entities, ports, use cases, driving and driven adapters | Fixture loading and replay, TypeORM event store, idempotency, transactional outbox, seeded catalog, read projections, API and worker entry points |
 | 1 | Operations scaffold | Compose, Nginx readiness routing, OTel Collector, Prometheus, Loki, Tempo, three YAML configuration files, C4 and five ADRs |
-| 2 | `domain/slo` | Planned exclusion specifications, SLI calculator and burn ladder. Phase 1 preserves raw inputs and policy values. |
+| 2 | `domain/slo`, `use-cases/slo-evaluation`, `SloController` | Implemented: gateway-edge SLI from raw requests and metric series (independent paths), canary / mesh rate-limit / retry exclusion specifications with per-rule counts and SLI-without-each-rule, 4-tier multi-window burn ladder beside the single-window rate, error budget, Occurrences vs Timeslices, counter-reset and scrape-gap handling with a no-data alert, p99 latency SLI per route, per-merchant SLI with a low-traffic guard, OpenSLO and Prometheus rule export. Evaluation replays stored events, so SLO changes apply without re-ingesting. |
 | 3 | `domain/correlation`, `adapters/driven/telemetry` | Planned evidence joins, live query adapters and failover. Phase 1 supplies the fixture reader and collector topology. |
 | 4 | `domain/attribution`, `adapters/driven/change-events` | Planned mechanism classification, ranking and blast radius. Imported fixture revisions are readable. |
 | 5 | `domain/state-machine`, `domain/safety-chain` | Planned transition enforcement and safety guards. Phase 1 defines the status vocabulary and replays recorded incident status. |

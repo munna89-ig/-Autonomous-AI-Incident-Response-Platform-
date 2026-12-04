@@ -7,6 +7,7 @@ import { HealthController } from './adapters/driving/http/controllers/health.con
 import { CatalogController } from './adapters/driving/http/controllers/catalog.controller.js';
 import { TelemetryController } from './adapters/driving/http/controllers/telemetry.controller.js';
 import { AuditController } from './adapters/driving/http/controllers/audit.controller.js';
+import { SloController } from './adapters/driving/http/controllers/slo.controller.js';
 @Module({
   imports: [PersistenceModule],
   controllers: [
@@ -15,6 +16,7 @@ import { AuditController } from './adapters/driving/http/controllers/audit.contr
     CatalogController,
     TelemetryController,
     AuditController,
+    SloController,
   ],
   providers: [AppService],
 })

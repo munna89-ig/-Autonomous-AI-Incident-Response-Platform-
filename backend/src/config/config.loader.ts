@@ -1,5 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { parse } from 'yaml';
+import type {
+  BurnTier,
+  ExclusionKey,
+  HistoryAssumption,
+  SloPolicy,
+} from '../domain/slo/policy.js';
 
 function document(path: string) {
   const value = parse(readFileSync(path, 'utf8'));
@@ -63,17 +69,64 @@ export function sloConfig() {
     )
   )
     throw new Error('Invalid SLO configuration');
+  const history = v.history ?? 'assume-clean';
+  const latency = v.latency ?? {};
+  const counters = v.counters ?? {};
+  const positive = (n: unknown) => typeof n === 'number' && n > 0;
+  if (
+    !['assume-clean', 'observed-only'].includes(history) ||
+    !(
+      v.lowTrafficMinRequests === undefined ||
+      Number.isInteger(v.lowTrafficMinRequests)
+    ) ||
+    !(latency.thresholdMs === undefined || positive(latency.thresholdMs)) ||
+    !(
+      latency.objective === undefined ||
+      (positive(latency.objective) && latency.objective < 1)
+    ) ||
+    !(
+      counters.intervalSeconds === undefined ||
+      positive(counters.intervalSeconds)
+    ) ||
+    !(
+      counters.gapToleranceIntervals === undefined ||
+      Number.isInteger(counters.gapToleranceIntervals)
+    ) ||
+    !(v.segmentField === undefined || typeof v.segmentField === 'string')
+  )
+    throw new Error('Invalid SLO configuration');
   return {
     services: v.services as Record<string, number>,
     windowDays: v.windowDays as number,
     measurementPoint: v.measurementPoint as string,
-    exclusions: v.exclusions as Record<string, boolean>,
-    tiers: v.tiers as {
-      longMinutes: number;
-      shortMinutes: number;
-      threshold: number;
-    }[],
+    exclusions: v.exclusions as Record<ExclusionKey, boolean>,
+    tiers: v.tiers as BurnTier[],
+    history: history as HistoryAssumption,
+    lowTrafficMinRequests: (v.lowTrafficMinRequests ?? 50) as number,
+    latency: {
+      thresholdMs: (latency.thresholdMs ?? 300) as number,
+      objective: (latency.objective ?? 0.99) as number,
+    },
+    segmentField: (v.segmentField ?? 'merchant') as string,
+    counters: {
+      intervalSeconds: (counters.intervalSeconds ?? 60) as number,
+      gapToleranceIntervals: (counters.gapToleranceIntervals ?? 2) as number,
+    },
   };
+}
+
+/**
+ * Builds the evaluation policy for one service. The objective is resolved by the
+ * caller (database override > YAML > seeded default) so a config change applies to
+ * stored data on the next evaluation without re-ingesting.
+ */
+export function sloPolicy(
+  service: string,
+  objective: number,
+  userVisible: boolean,
+): SloPolicy {
+  const { services: _services, ...policy } = sloConfig();
+  return { ...policy, service, objective, userVisible };
 }
 
 export function recoveryConfig() {

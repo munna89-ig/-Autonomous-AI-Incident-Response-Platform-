@@ -46,6 +46,32 @@ The simulated Scenario A acceptance sample contains 30,000 requests and 4,260 er
 | `GET /revisions` | Page through fixture configuration revisions |
 | `GET /history/:entityId` | Read events in order. URL-encode the full stream ID |
 
+## Phase 2: SLO engine (R1, R8)
+
+| HTTP route | Behavior |
+| --- | --- |
+| `GET /slo/evaluate?stream=<id>&service=<svc>` | Replays a stored stream and evaluates it under the current policy. `service` defaults to `measurementPoint` (gateway-edge) |
+| `GET /slo/export?service=<svc>&format=openslo\|prometheus` | YAML export of the SLO or the burn-rate recording and alert rules |
+
+CLI: `npm run phase1 -- evaluate "<stream>" [service]`.
+
+The report contains:
+
+- the user-visible SLI from raw requests (`requestPath`) and from metric series (`metricPath`), with `pathAgreement`
+- per-rule exclusion counts with the SLI recomputed without each rule
+- canary health and the shed rate
+- retry amplification (`upstream_rq_total`, `upstream_rq_retry`, failed-attempt rate, attempts per failed request, load amplification)
+- the 4-tier ladder with single-window and two-window decisions
+- remaining error budget, Occurrences vs Timeslices
+- counter resets, scrape gaps and the no-data alert (`counter_samples` evidence)
+- p99 latency SLI per route, and per-merchant SLI with a low-traffic guard
+
+Missing evidence is listed in `evidenceGaps`, and every assumption is listed in `assumptions`. `PATCH /slo/:service` followed by another evaluate recomputes the burn rate and tier decisions on the stored data.
+
+Policy keys live in `config/slo.config.yaml`: `tiers`, `exclusions`, `history` (`assume-clean` | `observed-only`), `lowTrafficMinRequests`, `latency`, `segmentField` and `counters`.
+
+`npm run sample:generate` also writes simulated Scenario B, C and D files to `fixtures/simulated/` (git-ignored). `test/unit/slo/` checks Scenarios A, B, C, D and N, the SLO change and 72h counters against the blueprint's corrected numbers. Evidence label: **simulated**. These are not the official pack. Re-run against `fixtures/corrected/` once the pack is placed there.
+
 ## Architecture
 
 Domain entities, symbols, ports and fixture use cases live under `src/domain/`. Nest binds the ports in the composition root. Driving adapters expose HTTP, CLI and worker entry points. Driven adapters own fixture decoding and PostgreSQL access. TypeORM migrations and seeds implement the persistence role labeled Prisma in the planning tree. See [C4 diagrams](docs/c4-architecture.md), [architecture decisions](docs/adr/) and [the phase map](docs/phase-map.md).

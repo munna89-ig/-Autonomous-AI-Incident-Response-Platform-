@@ -1,5 +1,11 @@
 import { InAppNotifier } from '../driven/notifications/in-app-notifier.adapter.js';
-import { adapterConfig } from '../../config/config.loader.js';
+import {
+  adapterConfig,
+  sloConfig,
+  sloPolicy,
+} from '../../config/config.loader.js';
+import { evaluateStream } from '../../domain/use-cases/slo-evaluation.js';
+import { PostgresCatalog } from '../driven/persistence/catalog-query.adapter.js';
 import { seed } from '../../../typeorm/seed.js';
 import {
   importFixture,
@@ -11,13 +17,15 @@ import { PostgresStore } from '../driven/persistence/typeorm-audit-store.adapter
 import { JsonFixtureSource } from '../driven/telemetry/fixture-telemetry.adapter.js';
 
 async function main() {
-  const [command, argument] = process.argv.slice(2);
+  const [command, argument, service] = process.argv.slice(2);
   if (
-    !['migrate', 'seed', 'import', 'replay', 'drain'].includes(command) ||
-    (['import', 'replay'].includes(command) && !argument)
+    !['migrate', 'seed', 'import', 'replay', 'evaluate', 'drain'].includes(
+      command,
+    ) ||
+    (['import', 'replay', 'evaluate'].includes(command) && !argument)
   ) {
     throw new Error(
-      'Usage: phase1 migrate | seed | import <fixture-relative-path> | replay <stream> | drain',
+      'Usage: phase1 migrate | seed | import <fixture-relative-path> | replay <stream> | evaluate <stream> [service] | drain',
     );
   }
   const config = adapterConfig();
@@ -37,6 +45,21 @@ async function main() {
         );
       case 'replay':
         return await replayFixture(store, argument);
+      case 'evaluate': {
+        const slo = sloConfig();
+        const id = service ?? slo.measurementPoint;
+        const entry = (await new PostgresCatalog(db).services()).find(
+          (s) => s.id === id,
+        );
+        if (!entry) throw new Error('Unknown service ' + id);
+        const objective =
+          entry.target_override ?? slo.services[id] ?? entry.initial_target;
+        return await evaluateStream(
+          store,
+          argument,
+          sloPolicy(id, Number(objective), entry.on_edge_path),
+        );
+      }
       case 'drain':
         return { delivered: await drainOutbox(new InAppNotifier(db)) };
     }

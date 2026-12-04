@@ -28,7 +28,7 @@ __pycache__/
 # Test output and generated fixtures
 /coverage
 /.nyc_output
-/fixtures/simulated/scenario-A.compact.json
+/fixtures/simulated/
 
 # Local databases and logs
 *.sqlite
