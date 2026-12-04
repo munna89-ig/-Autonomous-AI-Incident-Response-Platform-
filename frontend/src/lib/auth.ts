@@ -53,7 +53,6 @@ export interface SignupPayload {
   password: string;
   role: BackendUserRole;
   teamId: TeamId | null;
-  avatarUrl?: string | null;
   rememberMe?: boolean;
 }
 
@@ -66,95 +65,48 @@ export interface VerifyResetTokenResponse {
 export interface RoleOption {
   value: BackendUserRole;
   label: string;
-  shortDesc: string;
   requiresTeam: boolean;
   defaultTeam: TeamId | null;
-  capabilities: string[];
 }
 
 export const ROLE_OPTIONS: readonly RoleOption[] = [
   {
     value: "SRE",
     label: "SRE Operator",
-    shortDesc: "Full incident command, autonomy & Kill Switch",
     requiresTeam: false,
     defaultTeam: "TEAM-PLATFORM",
-    capabilities: [
-      "Approve, edit, or reject remediation plans across all services",
-      "Control L0–L3 autonomy levels and emergency Kill Switch",
-      "Close verified incidents and review full audit trajectories",
-    ],
   },
   {
     value: "PLATFORM_ENGINEER",
     label: "Platform Engineer",
-    shortDesc: "Mesh policy, GitOps & Kill Switch ownership",
     requiresTeam: false,
     defaultTeam: "TEAM-PLATFORM",
-    capabilities: [
-      "Full SRE operational privileges plus GitOps policy ownership",
-      "Edit recovery ladder plans and activate Kill Switch",
-      "Manage service SLO overrides and telemetry ingestion",
-    ],
   },
   {
     value: "SERVICE_OWNER",
     label: "Service Owner",
-    shortDesc: "Team-scoped attribution & remediation approvals",
     requiresTeam: true,
     defaultTeam: "TEAM-PAYMENTS",
-    capabilities: [
-      "Confirm or correct attribution for incidents owned by your team",
-      "Approve or reject remediation plans within your assigned team",
-      "Inspect live SLO burn budgets, telemetry, and audit logs",
-    ],
   },
   {
     value: "ENGINEERING_MANAGER",
     label: "Engineering Manager",
-    shortDesc: "Read-only executive & SLO oversight",
     requiresTeam: false,
     defaultTeam: null,
-    capabilities: [
-      "Full read-only visibility across dashboards and incidents",
-      "Inspect error budgets, blast radius, and audit trails",
-      "Protected from mutating production plans or Kill Switch",
-    ],
   },
 ];
 
 export interface TeamOption {
   id: TeamId;
   name: string;
-  scope: string;
 }
 
 export const TEAM_OPTIONS: readonly TeamOption[] = [
-  {
-    id: "TEAM-PLATFORM",
-    name: "Platform Engineering",
-    scope: "gateway-edge, fx-rates, notifications",
-  },
-  {
-    id: "TEAM-PAYMENTS",
-    name: "Payments Team",
-    scope: "payments-api, checkout flow",
-  },
-  {
-    id: "TEAM-LEDGER",
-    name: "Ledger Team",
-    scope: "ledger-service, double-entry postings",
-  },
-  {
-    id: "TEAM-SETTLEMENT",
-    name: "Settlement Team",
-    scope: "settlement-service, bank clearing",
-  },
-  {
-    id: "TEAM-RISK",
-    name: "Risk Team",
-    scope: "kyc-service, compliance checks",
-  },
+  { id: "TEAM-PLATFORM", name: "Platform Engineering" },
+  { id: "TEAM-PAYMENTS", name: "Payments" },
+  { id: "TEAM-LEDGER", name: "Ledger" },
+  { id: "TEAM-SETTLEMENT", name: "Settlement" },
+  { id: "TEAM-RISK", name: "Risk" },
 ];
 
 export const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -232,13 +184,6 @@ export function evaluatePasswordStrength(
   };
 }
 
-export function isValidOptionalAvatarUrl(value: string): boolean {
-  const trimmed = value.trim();
-  if (!trimmed) return true;
-  if (trimmed.length > 500) return false;
-  return /^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(trimmed);
-}
-
 export function mapBackendRole(role: BackendUserRole): OperatorRole {
   switch (role) {
     case "SRE":
@@ -306,10 +251,23 @@ export function clearStoredSession(): void {
   }
 }
 
-async function parseApiJson<T>(
-  res: Response,
+async function requestAuthJson<T>(
+  path: string,
+  init: RequestInit,
   fallbackError: string,
 ): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(`/api/ops${path}`, {
+      ...init,
+      cache: "no-store",
+    });
+  } catch {
+    throw new Error(
+      "Unable to connect to the server. Please check that the service is running and try again.",
+    );
+  }
+
   const text = await res.text();
   let parsed: Record<string, unknown> | null = null;
   try {
@@ -317,15 +275,25 @@ async function parseApiJson<T>(
   } catch {
     parsed = null;
   }
+
   if (!res.ok) {
+    if (res.status >= 500) {
+      const serverMsg =
+        typeof parsed?.message === "string" &&
+        parsed.message !== "Internal server error"
+          ? parsed.message
+          : "Something went wrong on the server. Please try again in a moment.";
+      throw new Error(serverMsg);
+    }
     const msg =
       typeof parsed?.message === "string"
         ? parsed.message
         : Array.isArray(parsed?.message)
           ? parsed.message.join(", ")
-          : `${fallbackError} (HTTP ${res.status})`;
+          : fallbackError;
     throw new Error(msg);
   }
+
   return parsed as unknown as T;
 }
 
@@ -334,39 +302,42 @@ export async function loginWithBackend(
   password: string,
   rememberMe = true,
 ): Promise<LoginApiResponse> {
-  const res = await fetch("/api/ops/auth/login", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email, password, rememberMe }),
-    cache: "no-store",
-  });
-  return parseApiJson<LoginApiResponse>(res, "Sign-in failed");
+  return requestAuthJson<LoginApiResponse>(
+    "/auth/login",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password, rememberMe }),
+    },
+    "Invalid email or password.",
+  );
 }
 
 export async function signupWithBackend(
   payload: SignupPayload,
 ): Promise<LoginApiResponse> {
-  const res = await fetch("/api/ops/auth/signup", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-    cache: "no-store",
-  });
-  return parseApiJson<LoginApiResponse>(res, "Sign-up failed");
+  return requestAuthJson<LoginApiResponse>(
+    "/auth/signup",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+    "Unable to create your account.",
+  );
 }
 
 export async function requestPasswordReset(
   email: string,
 ): Promise<{ ok: true; message: string }> {
-  const res = await fetch("/api/ops/auth/forgot-password", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email }),
-    cache: "no-store",
-  });
-  return parseApiJson<{ ok: true; message: string }>(
-    res,
-    "Password reset request failed",
+  return requestAuthJson<{ ok: true; message: string }>(
+    "/auth/forgot-password",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email }),
+    },
+    "Unable to send password reset email.",
   );
 }
 
@@ -389,15 +360,14 @@ export async function resetPasswordWithBackend(
   token: string,
   password: string,
 ): Promise<{ ok: true; message: string }> {
-  const res = await fetch("/api/ops/auth/reset-password", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ token, password }),
-    cache: "no-store",
-  });
-  return parseApiJson<{ ok: true; message: string }>(
-    res,
-    "Password reset failed",
+  return requestAuthJson<{ ok: true; message: string }>(
+    "/auth/reset-password",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token, password }),
+    },
+    "Unable to reset password.",
   );
 }
 

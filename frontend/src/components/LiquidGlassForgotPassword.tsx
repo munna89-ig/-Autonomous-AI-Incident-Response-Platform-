@@ -28,7 +28,6 @@ export function LiquidGlassForgotPassword() {
   const [darkCard, setDarkCard] = useAuthCardTheme();
   const [email, setEmail] = useState(initialEmail);
   const [submittedEmail, setSubmittedEmail] = useState<string | null>(null);
-  const [serverMessage, setServerMessage] = useState<string | null>(null);
   const [cooldown, setCooldown] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -51,9 +50,8 @@ export function LiquidGlassForgotPassword() {
 
     setSubmitting(true);
     try {
-      const res = await requestPasswordReset(trimmed);
+      await requestPasswordReset(trimmed);
       setSubmittedEmail(trimmed);
-      setServerMessage(res.message);
       setCooldown(RESEND_COOLDOWN_SEC);
     } catch (err) {
       const msg =
@@ -75,17 +73,17 @@ export function LiquidGlassForgotPassword() {
     <div className="liquid-glass-hero max-w-xl rounded-[28px] border border-white/25 p-7 text-white sm:p-10">
       <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-white/25 bg-white/15 px-3.5 py-1.5 text-xs font-medium text-emerald-100 backdrop-blur-md">
         <TeaLeafMark className="h-4 w-4" />
-        <span>Zero-Trust Credential Recovery</span>
+        <span>Account Recovery</span>
       </div>
 
-      <h1 className="text-3xl leading-[1.1] font-extrabold tracking-tight text-white drop-shadow-sm sm:text-5xl">
-        Recover Access to
-        <span className="mt-1 block text-[#7af08f]">CHA-BAGAN</span>
+      <h1 className="text-4xl leading-[1.08] font-extrabold tracking-tight text-white drop-shadow-sm sm:text-5xl">
+        Reset your
+        <span className="mt-1 block text-[#7af08f]">CHA-BAGAN password</span>
       </h1>
 
-      <p className="mt-4 max-w-md text-sm leading-relaxed text-white/90 sm:text-base">
-        Reset tokens are cryptographically hashed in PostgreSQL, expire in 30
-        minutes, and can only be redeemed once.
+      <p className="mt-4 max-w-md text-base leading-relaxed text-white/90 sm:text-lg">
+        Enter your email address and we&apos;ll send you a secure link to get
+        back into your dashboard.
       </p>
 
       <div className="mt-6 h-1 w-10 rounded-full bg-[#7af08f]" />
@@ -113,7 +111,7 @@ export function LiquidGlassForgotPassword() {
             darkCard ? "text-white" : "text-slate-900"
           }`}
         >
-          {submittedEmail ? "Check Your Email" : "Forgot Your Password?"}
+          {submittedEmail ? "Check Your Email" : "Forgot Password"}
         </h2>
         <p
           className={`mt-1 text-xs ${
@@ -121,8 +119,8 @@ export function LiquidGlassForgotPassword() {
           }`}
         >
           {submittedEmail
-            ? "We sent password reset instructions if the account is active."
-            : "Enter your work email and we'll send a one-time reset link."}
+            ? "Reset instructions are on their way."
+            : "We'll email you a link to reset your password."}
         </p>
       </div>
 
@@ -136,13 +134,11 @@ export function LiquidGlassForgotPassword() {
                 : "border-emerald-300/80 bg-emerald-50/90 text-emerald-900"
             }`}
           >
-            <p className="font-semibold">{serverMessage}</p>
-            <p className="mt-2 font-mono text-[11px] opacity-90">
-              Target: {submittedEmail}
-            </p>
-            <p className="mt-2 opacity-80">
-              Didn&apos;t receive the email? Check your spam/junk folder, or wait
-              a moment and resend below. Reset links expire after 30 minutes.
+            <p>
+              If an account exists for{" "}
+              <span className="font-semibold">{submittedEmail}</span>,
+              we&apos;ve sent a password reset link. Please check your inbox and
+              spam folder.
             </p>
           </div>
 
@@ -175,7 +171,7 @@ export function LiquidGlassForgotPassword() {
                 {submitting
                   ? "Resending..."
                   : cooldown > 0
-                    ? `Resend link in ${cooldown}s`
+                    ? `Resend in ${cooldown}s`
                     : "Resend Reset Link"}
               </span>
             </button>
@@ -184,14 +180,13 @@ export function LiquidGlassForgotPassword() {
               type="button"
               onClick={() => {
                 setSubmittedEmail(null);
-                setServerMessage(null);
                 setError(null);
               }}
               className={`cursor-pointer text-center text-xs font-medium hover:underline ${
                 darkCard ? "text-zinc-300" : "text-slate-600"
               }`}
             >
-              Try a different email address
+              Use a different email
             </button>
           </div>
         </div>
@@ -216,8 +211,8 @@ export function LiquidGlassForgotPassword() {
                 setEmail(e.target.value);
                 if (error) setError(null);
               }}
-              placeholder="Enter your operator email"
-              className={`${authInputClass(darkCard)} pr-4 pl-10 py-3`}
+              placeholder="Email Address"
+              className={`${authInputClass(darkCard)} py-3 pr-4 pl-10`}
             />
           </div>
 
@@ -240,7 +235,7 @@ export function LiquidGlassForgotPassword() {
             ) : (
               <Send className="h-4 w-4" />
             )}
-            <span>{submitting ? "Sending Reset Link..." : "Send Reset Link"}</span>
+            <span>{submitting ? "Sending..." : "Send Reset Link"}</span>
           </button>
         </form>
       )}

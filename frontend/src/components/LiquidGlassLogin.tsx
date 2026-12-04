@@ -5,15 +5,12 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
   Eye,
   EyeOff,
   Loader2,
   Lock,
   LogIn,
   Mail,
-  ShieldCheck,
 } from "lucide-react";
 import {
   EMAIL_REGEX,
@@ -35,39 +32,6 @@ import {
 
 export { OPERATOR_SESSION_KEY, type OperatorSession };
 
-const DEMO_OPERATOR_ACCOUNTS = [
-  {
-    label: "SRE Operator",
-    role: "SRE",
-    email: "sre@chabagan.ops",
-    team: "TEAM-PLATFORM",
-  },
-  {
-    label: "Platform Engineer",
-    role: "PLATFORM_ENGINEER",
-    email: "platform@chabagan.ops",
-    team: "TEAM-PLATFORM",
-  },
-  {
-    label: "Ledger Owner",
-    role: "SERVICE_OWNER",
-    email: "ledger.owner@chabagan.ops",
-    team: "TEAM-LEDGER",
-  },
-  {
-    label: "Payments Owner",
-    role: "SERVICE_OWNER",
-    email: "payments.owner@chabagan.ops",
-    team: "TEAM-PAYMENTS",
-  },
-  {
-    label: "Engineering Manager",
-    role: "ENGINEERING_MANAGER",
-    email: "manager@chabagan.ops",
-    team: "Read-Only",
-  },
-] as const;
-
 export function LiquidGlassLogin() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -80,7 +44,6 @@ export function LiquidGlassLogin() {
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [remember, setRemember] = useState(true);
-  const [showDemoList, setShowDemoList] = useState(false);
   const [notice, setNotice] = useState<string | null>(
     resetSuccess
       ? "Your password has been updated. Sign in with your new password."
@@ -135,7 +98,7 @@ export function LiquidGlassLogin() {
       router.push("/");
     } catch (err) {
       const msg =
-        err instanceof Error ? err.message : "Unable to authenticate.";
+        err instanceof Error ? err.message : "Unable to sign in. Please try again.";
       setError(msg);
       setSubmitting(false);
     }
@@ -161,28 +124,12 @@ export function LiquidGlassLogin() {
         Modern solution for safer and more reliable service mesh operations.
       </p>
 
-      <div className="mt-6 grid grid-cols-2 gap-3 text-xs text-white/85">
-        <div className="rounded-2xl border border-white/15 bg-white/10 px-3.5 py-2.5 backdrop-blur-md">
-          <div className="font-semibold text-[#7af08f]">RBAC Enforced</div>
-          <div className="mt-0.5 text-[11px] text-white/75">
-            Bearer JWT sessions &amp; team-scoped approvals
-          </div>
-        </div>
-        <div className="rounded-2xl border border-white/15 bg-white/10 px-3.5 py-2.5 backdrop-blur-md">
-          <div className="font-semibold text-[#7af08f]">Audit Logged</div>
-          <div className="mt-0.5 text-[11px] text-white/75">
-            Every decision tied to verified operator identity
-          </div>
-        </div>
-      </div>
-
       <div className="mt-6 h-1 w-10 rounded-full bg-[#7af08f]" />
     </div>
   );
 
   const card = (
     <div className="relative space-y-5">
-      {/* Centered Circular Emblem + Heading */}
       <div className="flex flex-col items-center text-center">
         <div
           className={`mb-3.5 flex h-14 w-14 items-center justify-center rounded-full border shadow-inner backdrop-blur-xl ${
@@ -198,19 +145,18 @@ export function LiquidGlassLogin() {
             darkCard ? "text-white" : "text-slate-900"
           }`}
         >
-          {isSwitchMode ? "Switch Operator Account" : "Login to Your Account"}
+          {isSwitchMode ? "Switch Account" : "Sign In"}
         </h2>
         <p
           className={`mt-1 text-xs ${
             darkCard ? "text-zinc-300" : "text-slate-600"
           }`}
         >
-          Access your CHA-BAGAN operations console
+          Access your CHA-BAGAN dashboard
         </p>
       </div>
 
       <form onSubmit={handleSubmit} className="space-y-3.5" noValidate>
-        {/* Email Address */}
         <div className="relative">
           <Mail
             className={`pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 ${
@@ -230,11 +176,10 @@ export function LiquidGlassLogin() {
               if (error) setError(null);
             }}
             placeholder="Email Address"
-            className={`${authInputClass(darkCard)} pr-4 pl-10 py-3`}
+            className={`${authInputClass(darkCard)} py-3 pr-4 pl-10`}
           />
         </div>
 
-        {/* Password */}
         <div className="relative">
           <Lock
             className={`pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 ${
@@ -254,7 +199,7 @@ export function LiquidGlassLogin() {
               if (error) setError(null);
             }}
             placeholder="Password"
-            className={`${authInputClass(darkCard)} pr-11 pl-10 py-3`}
+            className={`${authInputClass(darkCard)} py-3 pr-11 pl-10`}
           />
           <button
             type="button"
@@ -274,7 +219,6 @@ export function LiquidGlassLogin() {
           </button>
         </div>
 
-        {/* Remember Me + Forgot Password */}
         <div className="flex items-center justify-between pt-0.5 text-xs">
           <label
             className={`inline-flex cursor-pointer items-center gap-2 select-none ${
@@ -289,7 +233,7 @@ export function LiquidGlassLogin() {
               onChange={(e) => setRemember(e.target.checked)}
               className="h-4 w-4 rounded border-slate-300 accent-[#1f8a3b]"
             />
-            Remember Me
+            Remember me
           </label>
           <Link
             href={forgotHref}
@@ -297,7 +241,7 @@ export function LiquidGlassLogin() {
               darkCard ? "text-emerald-300" : "text-[#1f8a3b]"
             }`}
           >
-            Forgot Password?
+            Forgot password?
           </Link>
         </div>
 
@@ -320,7 +264,6 @@ export function LiquidGlassLogin() {
           </div>
         )}
 
-        {/* Green Login Button */}
         <button
           type="submit"
           disabled={submitting}
@@ -331,82 +274,12 @@ export function LiquidGlassLogin() {
           ) : (
             <LogIn className="h-4 w-4" />
           )}
-          <span>{submitting ? "Signing in..." : "Login"}</span>
+          <span>{submitting ? "Signing in..." : "Sign In"}</span>
         </button>
       </form>
 
-      {/* Collapsible Seeded Operator Accounts Directory */}
-      <div
-        className={`rounded-2xl border p-2.5 transition ${
-          darkCard
-            ? "border-white/12 bg-white/[0.04]"
-            : "border-slate-900/10 bg-white/55"
-        }`}
-      >
-        <button
-          type="button"
-          onClick={() => setShowDemoList((v) => !v)}
-          className={`flex w-full cursor-pointer items-center justify-between px-1 py-0.5 text-[11px] font-semibold ${
-            darkCard ? "text-zinc-200" : "text-slate-700"
-          }`}
-        >
-          <span className="inline-flex items-center gap-1.5">
-            <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
-            Seeded RBAC Accounts
-          </span>
-          {showDemoList ? (
-            <ChevronUp className="h-3.5 w-3.5" />
-          ) : (
-            <ChevronDown className="h-3.5 w-3.5" />
-          )}
-        </button>
-        {showDemoList && (
-          <div className="mt-2 space-y-1">
-            {DEMO_OPERATOR_ACCOUNTS.map((acct) => (
-              <button
-                key={acct.email}
-                type="button"
-                onClick={() => {
-                  setEmail(acct.email);
-                  setError(null);
-                  setNotice(
-                    `Selected ${acct.label} (${acct.email}). Enter password to sign in.`,
-                  );
-                }}
-                className={`flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[11px] transition ${
-                  darkCard
-                    ? "hover:bg-white/10 text-zinc-200"
-                    : "hover:bg-emerald-50/90 text-slate-800"
-                }`}
-              >
-                <div>
-                  <div className="font-semibold">{acct.label}</div>
-                  <div
-                    className={`font-mono text-[10px] ${
-                      darkCard ? "text-zinc-400" : "text-slate-500"
-                    }`}
-                  >
-                    {acct.email}
-                  </div>
-                </div>
-                <span
-                  className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] font-medium ${
-                    darkCard
-                      ? "bg-emerald-500/20 text-emerald-300"
-                      : "bg-emerald-100 text-emerald-800"
-                  }`}
-                >
-                  {acct.team.replace("TEAM-", "")}
-                </span>
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {/* Sign Up link */}
       <p
-        className={`pt-0.5 text-center text-xs ${
+        className={`pt-1 text-center text-xs ${
           darkCard ? "text-zinc-300" : "text-slate-600"
         }`}
       >
