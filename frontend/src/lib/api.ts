@@ -1,0 +1,139 @@
+import type { BackendHealth } from "./types";
+
+const API_BASE = "/api/ops";
+
+export interface BackendServiceRow {
+  id: string;
+  team: string;
+  on_edge_path: boolean;
+  initial_target: number;
+  target_override: number | null;
+}
+
+export interface BackendSloRow {
+  service: string;
+  effectiveTarget: number;
+  yamlTarget: number;
+  overrideTarget: number | null;
+}
+
+export interface BackendHistoryEvent {
+  seq?: number;
+  type: string;
+  recordedAt?: string;
+  payload?: Record<string, unknown>;
+}
+
+export function formatBst(date: Date = new Date()): string {
+  const bstMs = date.getTime() + 6 * 60 * 60 * 1000;
+  const iso = new Date(bstMs).toISOString();
+  return `${iso.slice(0, 19)}+06:00`;
+}
+
+async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    headers: {
+      "Content-Type": "application/json",
+      ...(init?.headers ?? {}),
+    },
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new Error(`HTTP ${res.status}: ${text || res.statusText}`);
+  }
+  return (await res.json()) as T;
+}
+
+export async function checkBackendHealth(): Promise<BackendHealth> {
+  const checkedAtBst = formatBst();
+  try {
+    const liveRes = await fetch(`${API_BASE}/healthz`, { cache: "no-store" });
+    const alive = liveRes.ok;
+    const readyRes = await fetch(`${API_BASE}/readyz`, { cache: "no-store" });
+    const ready = readyRes.ok;
+    if (alive && ready) {
+      return {
+        alive: true,
+        ready: true,
+        checkedAtBst,
+        mode: "live",
+        message: "API + PostgreSQL + Worker heartbeat healthy",
+      };
+    }
+    if (alive) {
+      return {
+        alive: true,
+        ready: false,
+        checkedAtBst,
+        mode: "degraded",
+        message: "API alive (read-only); worker heartbeat or DB not ready",
+      };
+    }
+    return {
+      alive: false,
+      ready: false,
+      checkedAtBst,
+      mode: "offline",
+      message: "Backend unreachable — showing verified scenario telemetry",
+    };
+  } catch {
+    return {
+      alive: false,
+      ready: false,
+      checkedAtBst,
+      mode: "offline",
+      message: "Backend unreachable — showing verified scenario telemetry",
+    };
+  }
+}
+
+export async function getServices(): Promise<BackendServiceRow[]> {
+  return fetchJson<BackendServiceRow[]>("/services");
+}
+
+export async function getSlos(): Promise<BackendSloRow[]> {
+  return fetchJson<BackendSloRow[]>("/slo");
+}
+
+export async function updateServiceSlo(
+  service: string,
+  objective: number,
+): Promise<unknown> {
+  return fetchJson(`/slo/${encodeURIComponent(service)}`, {
+    method: "PATCH",
+    body: JSON.stringify({ objective }),
+  });
+}
+
+export async function loadFixturePath(
+  path: string,
+): Promise<{ stream: string; observations?: number; errors?: number }> {
+  return fetchJson("/fixtures/load", {
+    method: "POST",
+    body: JSON.stringify({ path }),
+  });
+}
+
+export async function exportSloYaml(
+  service: string,
+  format: "openslo" | "prometheus",
+): Promise<string> {
+  const res = await fetch(
+    `${API_BASE}/slo/export?service=${encodeURIComponent(service)}&format=${format}`,
+    { cache: "no-store" },
+  );
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status}`);
+  }
+  return res.text();
+}
+
+export async function getAuditHistory(
+  entityId: string,
+): Promise<BackendHistoryEvent[]> {
+  return fetchJson<BackendHistoryEvent[]>(
+    `/history/${encodeURIComponent(entityId)}`,
+  );
+}
