@@ -10,6 +10,7 @@ import {
   Gauge,
   GitBranch,
   History,
+  KeyRound,
   LayoutGrid,
   ClipboardCheck,
   Leaf,
@@ -21,6 +22,7 @@ import {
   SlidersHorizontal,
   Siren,
   Upload,
+  User as UserIcon,
   Wrench,
 } from "lucide-react";
 import type { AutonomyLevel, OperatorRole } from "@/lib/types";
@@ -35,6 +37,7 @@ export const NAV = [
   { href: "/self-heal", label: "Self-Heal", icon: Wrench },
   { href: "/audit", label: "Audit", icon: History },
   { href: "/tests", label: "Tests", icon: ClipboardCheck },
+  { href: "/profile", label: "Profile", icon: UserIcon },
 ] as const;
 
 const ROLES: OperatorRole[] = ["SRE", "Platform", "Service Owner", "Manager"];
@@ -279,7 +282,7 @@ export function TopNav() {
               </span>
             }
           >
-            {() => (
+            {(close) => (
               <div className="w-[220px] space-y-2 p-1">
                 <p className="text-sm text-[var(--h-ink)]">{name}</p>
                 <p className="truncate text-xs text-[var(--h-ink-3)]">
@@ -287,6 +290,22 @@ export function TopNav() {
                   {c.operatorTeamId ? ` · ${c.operatorTeamId}` : ""}
                 </p>
                 <p className="text-xs text-[var(--h-ink-3)]">{c.bstClock}</p>
+                <Link
+                  href="/profile"
+                  onClick={close}
+                  className="h-chip inline-flex w-full items-center justify-center gap-1.5"
+                >
+                  <UserIcon className="h-3.5 w-3.5" />
+                  Personal Info
+                </Link>
+                <Link
+                  href="/change-password"
+                  onClick={close}
+                  className="h-chip inline-flex w-full items-center justify-center gap-1.5"
+                >
+                  <KeyRound className="h-3.5 w-3.5" />
+                  Change Password
+                </Link>
                 <Link
                   href="/login?switch=1"
                   className="h-chip inline-flex w-full items-center justify-center gap-1.5"

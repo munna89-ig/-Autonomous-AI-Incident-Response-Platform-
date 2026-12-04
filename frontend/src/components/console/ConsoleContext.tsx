@@ -38,7 +38,11 @@ import type {
 import {
   clearStoredSession,
   logoutWithBackend,
+  mapBackendRole,
+  OPERATOR_SESSION_KEY,
   readStoredSession,
+  saveStoredSession,
+  type AuthUserDto,
 } from "@/lib/auth";
 
 const INITIAL_HEALTH: BackendHealth = {
@@ -423,6 +427,32 @@ function useConsoleState() {
     setToast("Incident resolved");
   }
 
+  const syncSessionProfile = useCallback((profile: AuthUserDto) => {
+    const mappedRole = mapBackendRole(profile.role);
+    setOperatorEmail(profile.email);
+    setOperatorName(profile.fullName);
+    setOperatorTeamId(profile.teamId);
+    setOperatorAvatarUrl(profile.avatarUrl);
+    setRole(mappedRole);
+    const existing = readStoredSession();
+    if (existing && typeof window !== "undefined") {
+      const remember = Boolean(window.localStorage.getItem(OPERATOR_SESSION_KEY));
+      saveStoredSession(
+        {
+          ...existing,
+          email: profile.email,
+          name: profile.fullName,
+          role: mappedRole,
+          backendRole: profile.role,
+          userId: profile.id,
+          teamId: profile.teamId,
+          avatarUrl: profile.avatarUrl,
+        },
+        remember,
+      );
+    }
+  }, []);
+
   /** Revokes the token on the backend (best effort), then always clears the local session. */
   async function signOut() {
     if (signingOut) return;
@@ -494,6 +524,7 @@ function useConsoleState() {
     closeIncident,
     signOut,
     signingOut,
+    syncSessionProfile,
   };
 }
 
