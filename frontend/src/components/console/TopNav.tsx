@@ -21,6 +21,7 @@ import {
   SlidersHorizontal,
   Siren,
   Upload,
+  User as UserIcon,
   Wrench,
 } from "lucide-react";
 import type { AutonomyLevel, OperatorRole } from "@/lib/types";
@@ -287,6 +288,13 @@ export function TopNav() {
                   {c.operatorTeamId ? ` · ${c.operatorTeamId}` : ""}
                 </p>
                 <p className="text-xs text-[var(--h-ink-3)]">{c.bstClock}</p>
+                <Link
+                  href="/profile"
+                  className="h-chip inline-flex w-full items-center justify-center gap-1.5"
+                >
+                  <UserIcon className="h-3.5 w-3.5" />
+                  Profile &amp; Security
+                </Link>
                 <Link
                   href="/login?switch=1"
                   className="h-chip inline-flex w-full items-center justify-center gap-1.5"

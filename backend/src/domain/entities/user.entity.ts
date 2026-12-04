@@ -116,6 +116,27 @@ export function validatePasswordStrength(password: string): string | null {
   return null;
 }
 
+export function validateFullName(name: string): string | null {
+  if (typeof name !== 'string') {
+    return 'Full name is required';
+  }
+  const trimmed = name.trim();
+  if (trimmed.length < 2) {
+    return 'Full name must be at least 2 characters long';
+  }
+  if (trimmed.length > 80) {
+    return 'Full name must be at most 80 characters long';
+  }
+  if (/[\r\n\t\0]/.test(trimmed)) {
+    return 'Full name contains invalid characters';
+  }
+  return null;
+}
+
+const DATA_IMAGE_PATTERN =
+  /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i;
+const MAX_AVATAR_DATA_URL_LENGTH = 90_000;
+
 export function normalizeAvatarUrl(
   value: string | null | undefined,
 ): { ok: true; value: string | null } | { ok: false; reason: string } {
@@ -126,13 +147,30 @@ export function normalizeAvatarUrl(
   if (!trimmed) {
     return { ok: true, value: null };
   }
+  if (trimmed.startsWith('data:')) {
+    if (!DATA_IMAGE_PATTERN.test(trimmed)) {
+      return {
+        ok: false,
+        reason:
+          'Uploaded avatar must be a PNG, JPEG, WebP, or GIF base64 image',
+      };
+    }
+    if (trimmed.length > MAX_AVATAR_DATA_URL_LENGTH) {
+      return {
+        ok: false,
+        reason: 'Uploaded avatar image is too large (max ~65 KB encoded)',
+      };
+    }
+    return { ok: true, value: trimmed };
+  }
   if (trimmed.length > 500) {
     return { ok: false, reason: 'Avatar URL must be at most 500 characters' };
   }
   if (!/^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(trimmed)) {
     return {
       ok: false,
-      reason: 'Avatar URL must be a valid http:// or https:// URL',
+      reason:
+        'Avatar URL must be a valid http:// or https:// URL, or an uploaded PNG/JPEG/WebP/GIF image',
     };
   }
   return { ok: true, value: trimmed };

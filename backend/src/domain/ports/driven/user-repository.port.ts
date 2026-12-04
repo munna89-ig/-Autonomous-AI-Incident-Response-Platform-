@@ -11,6 +11,11 @@ export interface UserRepository {
   updateLastLogin(id: string, at: Date): Promise<void>;
   create?(record: CreateUserRecord): Promise<User>;
   updatePassword?(id: string, passwordHash: string, at: Date): Promise<void>;
+  updateProfile?(
+    id: string,
+    input: { fullName: string; avatarUrl: string | null },
+    at: Date,
+  ): Promise<User | null>;
 }
 
 export interface PasswordResetRepository {
