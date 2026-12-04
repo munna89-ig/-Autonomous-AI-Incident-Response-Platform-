@@ -1,6 +1,6 @@
 "use client";
 
-import { Bot, Gauge, GitBranch, History, Siren } from "lucide-react";
+import { Bot, Gauge, GitBranch, History, PanelsTopLeft, Siren } from "lucide-react";
 import { AttributionBlastPanel } from "../AttributionBlastPanel";
 import { LiveIncidentPanel } from "../LiveIncidentPanel";
 import { RemediationSafetyPanel } from "../RemediationSafetyPanel";
@@ -8,10 +8,23 @@ import { SloBurnPanel } from "../SloBurnPanel";
 import { TrajectoryAuditPanel } from "../TrajectoryAuditPanel";
 import { useConsole } from "./ConsoleContext";
 import { PageHeader, StatusChip } from "./PageHeader";
+import { SectionLabel } from "./charts";
+import {
+  AttributionInsights,
+  AuditInsights,
+  IncidentsInsights,
+  RemediationInsights,
+  SloInsights,
+} from "./insights";
 
 /** Existing detailed panels, each on its own page inside a Harbor card. */
 function Panel({ children }: { children: React.ReactNode }) {
-  return <div className="h-panel h-rise">{children}</div>;
+  return (
+    <>
+      <SectionLabel icon={PanelsTopLeft}>Details & actions</SectionLabel>
+      <div className="h-panel h-rise">{children}</div>
+    </>
+  );
 }
 
 export function IncidentsView() {
@@ -24,6 +37,7 @@ export function IncidentsView() {
         hint="Open, decide and follow an incident end to end"
         right={<StatusChip tone={c.health.alive ? "ok" : "warn"}>{c.health.alive ? "Backend live" : "Offline"}</StatusChip>}
       />
+      <IncidentsInsights />
       <Panel>
         <LiveIncidentPanel role={c.role} autonomy={c.autonomy} backendLive={c.health.alive} />
       </Panel>
@@ -47,6 +61,7 @@ export function SloView() {
           </StatusChip>
         }
       />
+      <SloInsights />
       <Panel>
         <SloBurnPanel
           scenario={c.scenario}
@@ -78,6 +93,7 @@ export function AttributionView() {
           </StatusChip>
         }
       />
+      <AttributionInsights />
       <Panel>
         <AttributionBlastPanel
           scenario={c.scenario}
@@ -100,6 +116,7 @@ export function RemediationView() {
         hint="Recovery plan, safety gates and human approval"
         right={<StatusChip tone={tone}>{c.lifecycle.replace("_", " ").toLowerCase()}</StatusChip>}
       />
+      <RemediationInsights />
       <Panel>
         <RemediationSafetyPanel
           scenario={c.scenario}
@@ -129,6 +146,7 @@ export function AuditView() {
         hint="Every decision, step and agent action"
         right={<StatusChip tone="ok">{c.auditLog.length} events</StatusChip>}
       />
+      <AuditInsights />
       <Panel>
         <TrajectoryAuditPanel
           scenario={c.scenario}

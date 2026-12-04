@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import {
   ArrowUpRight,
@@ -14,25 +14,8 @@ import {
   Siren,
 } from "lucide-react";
 import type { ScenarioDataset, ServiceRecord } from "@/lib/types";
+import { CountUp } from "./charts";
 import { useConsole } from "./ConsoleContext";
-
-/** Animates a number from 0 to `value` once per value change. */
-function CountUp({ value, digits = 0, ms = 900 }: { value: number; digits?: number; ms?: number }) {
-  const [shown, setShown] = useState(0);
-  useEffect(() => {
-    let raf = 0;
-    const start = performance.now();
-    const step = (now: number) => {
-      const t = Math.min(1, (now - start) / ms);
-      const eased = 1 - Math.pow(1 - t, 3);
-      setShown(value * eased);
-      if (t < 1) raf = requestAnimationFrame(step);
-    };
-    raf = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(raf);
-  }, [value, ms]);
-  return <>{shown.toFixed(digits)}</>;
-}
 
 function statusOf(budgetPct: number, burn: number) {
   if (burn >= 14.4 || budgetPct < 20) return { label: "Burning", tone: "hot" as const, dot: "bg-[#d9622f]" };

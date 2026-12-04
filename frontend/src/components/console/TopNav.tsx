@@ -11,6 +11,7 @@ import {
   GitBranch,
   History,
   LayoutGrid,
+  ClipboardCheck,
   Leaf,
   Loader2,
   LogOut,
@@ -31,6 +32,7 @@ export const NAV = [
   { href: "/attribution", label: "Attribution", icon: GitBranch },
   { href: "/remediation", label: "Remediation", icon: Bot },
   { href: "/audit", label: "Audit", icon: History },
+  { href: "/tests", label: "Tests", icon: ClipboardCheck },
 ] as const;
 
 const ROLES: OperatorRole[] = ["SRE", "Platform", "Service Owner", "Manager"];
@@ -143,7 +145,9 @@ export function TopNav() {
               {c.health.mode === "live" && <span className="h-ping absolute inset-0 rounded-full bg-[#4f7a5f]" />}
               <span className={`relative h-2 w-2 rounded-full ${liveDot}`} />
             </span>
-            {c.health.mode === "live" ? "Live" : c.health.mode === "degraded" ? "Degraded" : "Offline"}
+            <span className="hidden 2xl:inline">
+              {c.health.mode === "live" ? "Live" : c.health.mode === "degraded" ? "Degraded" : "Offline"}
+            </span>
           </span>
 
           <Popover
@@ -266,7 +270,7 @@ export function TopNav() {
                     {name.slice(0, 1).toUpperCase()}
                   </span>
                 )}
-                <span className="hidden text-left leading-tight xl:block">
+                <span className="hidden text-left leading-tight 2xl:block">
                   <span className="block text-sm text-[var(--h-ink)]">{name}</span>
                   <span className="block text-[11px] text-[var(--h-ink-3)]">{c.role}</span>
                 </span>
@@ -314,7 +318,7 @@ export function TopNav() {
             ) : (
               <LogOut className="h-4 w-4 transition-transform duration-300 group-hover:translate-x-0.5" />
             )}
-            <span className="hidden xl:inline">{c.signingOut ? "Logging out" : "Logout"}</span>
+            <span className="hidden 2xl:inline">{c.signingOut ? "Logging out" : "Logout"}</span>
           </button>
         </div>
       </div>
