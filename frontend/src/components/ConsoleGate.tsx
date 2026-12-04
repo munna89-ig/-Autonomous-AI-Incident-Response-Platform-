@@ -66,7 +66,7 @@ export function ConsoleGate() {
 
   if (!authorized) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#05080f] font-mono text-xs text-zinc-400">
+      <div className="harbor flex min-h-screen items-center justify-center text-sm text-[#5d665b]">
         Verifying operator session...
       </div>
     );

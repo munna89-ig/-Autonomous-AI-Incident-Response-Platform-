@@ -141,3 +141,191 @@ body {
     rgba(255, 255, 255, 0.56) 100%
   );
 }
+
+/* ------------------------------------------------------------------
+ * Harbor theme — soft sage operator console.
+ * Remaps the Tailwind palette inside `.harbor` so every existing panel
+ * (written for a dark zinc UI) renders as dark ink on light sage
+ * surfaces: dark steps (900-950) become light tints, light steps
+ * (100-400) become readable inks.
+ * ------------------------------------------------------------------ */
+.harbor {
+  --h-bg: #e9ede5;
+  --h-surface: #f6f7f2;
+  --h-surface-2: #eef1ea;
+  --h-line: #dfe4da;
+  --h-ink: #1b201b;
+  --h-ink-2: #5d665b;
+  --h-ink-3: #8a9387;
+  --h-sage: #4f7a5f;
+  --h-sage-deep: #3d6149;
+  --h-sage-panel: #7f9e86;
+  --h-orange: #d9622f;
+
+  --color-white: #ffffff;
+  --color-black: #1b201b;
+
+  --color-zinc-50: #0f120f;
+  --color-zinc-100: #1b201b;
+  --color-zinc-200: #262b25;
+  --color-zinc-300: #394037;
+  --color-zinc-400: #5d665b;
+  --color-zinc-500: #7c8579;
+  --color-zinc-600: #a3ab9f;
+  --color-zinc-700: #cdd4c8;
+  --color-zinc-800: #dfe4da;
+  --color-zinc-900: #f6f7f2;
+  --color-zinc-950: #eef1ea;
+
+  --color-emerald-100: #1f3d2b;
+  --color-emerald-200: #2b4d38;
+  --color-emerald-300: #355c44;
+  --color-emerald-400: #3f6a50;
+  --color-emerald-500: #4f7a5f;
+  --color-emerald-600: #44705a;
+  --color-emerald-700: #3d6149;
+  --color-emerald-800: #33533e;
+  --color-emerald-900: #dfeae2;
+  --color-emerald-950: #e8f0ea;
+
+  --color-sky-100: #163a52;
+  --color-sky-200: #1d4763;
+  --color-sky-300: #245473;
+  --color-sky-400: #2d6385;
+  --color-sky-500: #4a7f9f;
+  --color-sky-600: #3e6f8c;
+  --color-sky-700: #2f5f7c;
+  --color-sky-800: #27506a;
+  --color-sky-900: #dde8ef;
+  --color-sky-950: #e8f0f5;
+
+  --color-amber-100: #5a3a06;
+  --color-amber-200: #6b4608;
+  --color-amber-300: #7d520b;
+  --color-amber-400: #8f5f0f;
+  --color-amber-500: #c98a1e;
+  --color-amber-600: #a86f12;
+  --color-amber-700: #8f5f0f;
+  --color-amber-800: #7a500c;
+  --color-amber-900: #f5e8cf;
+  --color-amber-950: #faf1e0;
+
+  --color-rose-100: #6e2410;
+  --color-rose-200: #7f2c15;
+  --color-rose-300: #96361b;
+  --color-rose-400: #b04322;
+  --color-rose-500: #d9622f;
+  --color-rose-600: #c8542a;
+  --color-rose-700: #b04322;
+  --color-rose-800: #9c3a1d;
+  --color-rose-900: #f7dccf;
+  --color-rose-950: #fbe9e0;
+  --color-red-400: #b04322;
+  --color-red-500: #d9622f;
+
+  --color-violet-100: #35215c;
+  --color-violet-200: #3f2a6b;
+  --color-violet-300: #4b347c;
+  --color-violet-400: #5a418f;
+  --color-violet-500: #7b62ad;
+  --color-violet-700: #5a418f;
+  --color-violet-950: #efebf6;
+  --color-indigo-300: #34407e;
+  --color-indigo-500: #5d6bb0;
+  --color-cyan-200: #12475a;
+  --color-cyan-400: #1d6178;
+  --color-cyan-500: #3f8399;
+
+  background:
+    radial-gradient(1200px 600px at 50% -10%, #f4f6f1 0%, transparent 60%),
+    var(--h-bg);
+  color: var(--h-ink);
+  font-feature-settings: "tnum" 1;
+}
+
+.harbor ::selection {
+  background: #cfe0d4;
+}
+
+.harbor-frame {
+  background: linear-gradient(180deg, #f1f3ee 0%, #e8ece4 100%);
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 40px 90px -40px rgba(40, 56, 42, 0.35);
+}
+
+.harbor-card {
+  background: var(--h-surface);
+  border: 1px solid rgba(255, 255, 255, 0.95);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.9) inset,
+    0 18px 40px -28px rgba(40, 56, 42, 0.35);
+}
+
+.harbor-panel {
+  background: linear-gradient(180deg, #84a28b 0%, #6f8f77 55%, #86a48d 100%);
+  color: #f5f8f3;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.25),
+    0 30px 60px -30px rgba(40, 70, 50, 0.6);
+}
+
+.harbor-bubble {
+  background: radial-gradient(
+    circle at 35% 30%,
+    #ffffff 0%,
+    #f3f6f1 55%,
+    #e4eadf 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.95);
+  box-shadow:
+    inset 0 -6px 14px rgba(120, 145, 120, 0.12),
+    0 14px 30px -18px rgba(40, 56, 42, 0.4);
+}
+
+.harbor-ring-core {
+  background: radial-gradient(
+    circle at 50% 40%,
+    #f3f6ef 0%,
+    #dde7d8 55%,
+    #c8d8c4 100%
+  );
+  box-shadow:
+    inset 0 8px 30px rgba(255, 255, 255, 0.7),
+    inset 0 -20px 40px rgba(79, 122, 95, 0.12),
+    0 30px 60px -30px rgba(40, 70, 50, 0.45);
+}
+
+.harbor-pill-dark {
+  background: #1b201b;
+  color: #f6f7f2;
+}
+
+.harbor-pill-dark:hover {
+  background: #2c332b;
+}
+
+.harbor-display {
+  font-weight: 300;
+  letter-spacing: -0.04em;
+  line-height: 1;
+}
+
+.harbor-dock {
+  background: rgba(246, 247, 242, 0.9);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.95);
+  box-shadow: 0 20px 40px -20px rgba(40, 56, 42, 0.45);
+}
+
+/* Existing panels: render each section root as a Harbor card. */
+.harbor .harbor-sections > div[id] > * {
+  border-radius: 28px;
+  background: var(--h-surface);
+  border-color: rgba(255, 255, 255, 0.95);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.9) inset,
+    0 18px 40px -28px rgba(40, 56, 42, 0.35);
+}

@@ -27,6 +27,7 @@ import type {
   ServiceRecord,
 } from "@/lib/types";
 import { AttributionBlastPanel } from "./AttributionBlastPanel";
+import { HarborOverview, SECTION_IDS } from "./HarborOverview";
 import {
   clearStoredSession,
   logoutWithBackend,
@@ -463,7 +464,7 @@ export function OperatorDashboard() {
   });
 
   return (
-    <div className="min-h-screen bg-zinc-950 text-zinc-100">
+    <div className="harbor min-h-screen pb-24">
       <TopControlBar
         health={health}
         bstClock={bstClock}
@@ -487,9 +488,31 @@ export function OperatorDashboard() {
         onSignOut={() => void handleSignOut()}
       />
 
-      <main className="mx-auto max-w-[1600px] space-y-4 px-4 py-4 pb-12">
+      <main className="harbor-sections mx-auto max-w-[1600px] space-y-5 px-4 py-5 pb-12">
+        <HarborOverview
+          scenario={scenario}
+          services={effectiveServices}
+          sloTarget={sloTarget}
+          lifecycle={lifecycle}
+          recoveryVerified={recoveryVerified}
+          autonomy={autonomy}
+          role={role}
+          health={health}
+          bstClock={bstClock}
+          auditLog={auditLog}
+          operatorName={operatorName}
+          operatorEmail={operatorEmail}
+          killSwitchActive={killSwitchActive}
+          fixturePath={fixturePath}
+          loadingFixture={loadingFixture}
+          runningAgent={runningAgent}
+          onLoadFixture={() => void handleLoadSampleFixture()}
+          onRunAgent={() => void handleRunLiveAgent("rules")}
+          onRefresh={() => void refreshBackend()}
+        />
+
         {/* Active Incident Summary Strip */}
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-900/50 px-4 py-3">
+        <div className="harbor-card flex flex-wrap items-center justify-between gap-3 rounded-full px-6 py-3">
           <div>
             <div className="flex items-center gap-2 font-mono text-xs text-emerald-400">
               <span>SCENARIO {scenario.code}</span>
@@ -499,21 +522,24 @@ export function OperatorDashboard() {
             <p className="mt-0.5 text-xs text-zinc-400">{scenario.subtitle}</p>
           </div>
           {toast && (
-            <div className="rounded-lg border border-sky-500/30 bg-sky-500/10 px-3 py-1.5 font-mono text-[11px] text-sky-200">
+            <div className="harbor-pill-dark rounded-full px-4 py-1.5 text-[11px]">
               {toast}
             </div>
           )}
         </div>
 
         {/* Phase 5 live: real incident lifecycle, safety chain and command API */}
-        <LiveIncidentPanel
+        <div id={SECTION_IDS.live} className="scroll-mt-28">
+          <LiveIncidentPanel
           role={role}
           autonomy={autonomy}
           backendLive={health.alive}
         />
+        </div>
 
         {/* D1: Observe & Advanced SLO Engine */}
-        <SloBurnPanel
+        <div id={SECTION_IDS.slo} className="scroll-mt-28">
+          <SloBurnPanel
           scenario={scenario}
           services={effectiveServices}
           sloTarget={sloTarget}
@@ -523,16 +549,20 @@ export function OperatorDashboard() {
           onChangeSloTarget={(t) => void handleChangeSloTarget(t)}
           onChangeServiceSlo={(id, t) => void handleChangeServiceSlo(id, t)}
         />
+        </div>
 
         {/* D2: Attribution, Evidence Links & Blast Radius */}
-        <AttributionBlastPanel
+        <div id={SECTION_IDS.attribution} className="scroll-mt-28">
+          <AttributionBlastPanel
           scenario={scenario}
           attributionConfirmed={attributionConfirmed}
           onConfirmAttribution={handleConfirmAttribution}
         />
+        </div>
 
         {/* D3: Recovery Ladder, Safety Chain & Human Checkpoints */}
-        <RemediationSafetyPanel
+        <div id={SECTION_IDS.remediation} className="scroll-mt-28">
+          <RemediationSafetyPanel
           scenario={scenario}
           lifecycle={lifecycle}
           recoveryVerified={recoveryVerified}
@@ -545,9 +575,11 @@ export function OperatorDashboard() {
           onTakeOver={handleTakeOver}
           onCloseIncident={handleCloseIncident}
         />
+        </div>
 
         {/* Phase 7 + Audit: Agent Trajectory Replay & Persistent Audit History */}
-        <TrajectoryAuditPanel
+        <div id={SECTION_IDS.audit} className="scroll-mt-28">
+          <TrajectoryAuditPanel
           scenario={scenario}
           auditLog={auditLog}
           killSwitchActive={killSwitchActive}
@@ -556,6 +588,7 @@ export function OperatorDashboard() {
           runningAgent={runningAgent}
           onRunLiveAgent={(adapter) => void handleRunLiveAgent(adapter)}
         />
+        </div>
       </main>
     </div>
   );
