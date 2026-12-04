@@ -36,6 +36,8 @@ try {
     PORT: String(port),
     DATABASE_URL: url,
     FIXTURE_DIRECTORY: folder,
+    AUTH_TOKEN_SECRET:
+      process.env.AUTH_TOKEN_SECRET ?? 'verify-runtime-ci-secret-0123456789',
   };
   for (const cmd of ['migrate', 'seed'])
     execFileSync(process.execPath, ['dist/src/adapters/driving/cli.js', cmd], {
@@ -77,10 +79,24 @@ try {
   });
   assert.equal((await (await fetch(base + '/services')).json()).length, 8);
   assert.equal((await (await fetch(base + '/slo')).json()).length, 8);
+  const loginRes = await fetch(base + '/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      email: 'sre@chabagan.ops',
+      password: process.env.DEMO_USER_PASSWORD ?? 'ChaBaganDemo!2026',
+    }),
+  });
+  assert.equal(loginRes.status, 200);
+  const { accessToken } = await loginRes.json();
+  assert.ok(accessToken, 'Expected Bearer accessToken from POST /auth/login');
   const load = () =>
     fetch(base + '/fixtures/load', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      },
       body: JSON.stringify({ path }),
     });
   const [first, duplicate] = await Promise.all([load(), load()]);
