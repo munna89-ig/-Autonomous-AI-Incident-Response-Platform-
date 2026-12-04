@@ -1,5 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { parse } from 'yaml';
+import type {
+  BurnTier,
+  ExclusionKey,
+  HistoryAssumption,
+  SloPolicy,
+} from '../domain/slo/policy.js';
 
 function document(path: string) {
   const value = parse(readFileSync(path, 'utf8'));
@@ -15,24 +21,76 @@ export function adapterConfig() {
   );
   const telemetry = process.env.TELEMETRY_ADAPTER ?? v.telemetry;
   if (
-    telemetry !== 'fixture' ||
+    !['fixture', 'live'].includes(telemetry) ||
     v.persistence !== 'typeorm' ||
     v.notifications !== 'in-app'
   )
     throw new Error(
-      'Phase 1 requires fixture telemetry, TypeORM and in-app notifications',
+      'Expected fixture or live telemetry, TypeORM and in-app notifications',
     );
   const fixtureDirectory = process.env.FIXTURE_DIRECTORY ?? v.fixtureDirectory;
   if (typeof fixtureDirectory !== 'string' || !fixtureDirectory.trim())
     throw new Error('Missing fixtureDirectory');
   return {
     fixtureDirectory,
-    telemetry,
+    telemetry: telemetry as 'fixture' | 'live',
     persistence: v.persistence,
     notifications: v.notifications,
     reasoning: process.env.REASONING_ADAPTER ?? v.reasoning,
     changeEvents: v.changeEvents,
     remediation: v.remediation,
+  };
+}
+
+const ENDPOINT_ENV: Record<string, string> = {
+  prometheus: 'PROMETHEUS_URL',
+  collectorExport: 'COLLECTOR_EXPORT_URL',
+  collectorHealth: 'COLLECTOR_HEALTH_URL',
+  loki: 'LOKI_URL',
+  tempo: 'TEMPO_URL',
+};
+
+export function liveTelemetryConfig() {
+  const v = document(
+    process.env.ADAPTER_CONFIG_PATH ?? 'config/adapters.config.yaml',
+  );
+  const endpoints: Record<string, string> = {};
+  for (const [key, env] of Object.entries(ENDPOINT_ENV)) {
+    const url = process.env[env] ?? v.endpoints?.[key];
+    if (typeof url !== 'string' || !URL.canParse(url))
+      throw new Error(`Invalid telemetry endpoint ${key}`);
+    endpoints[key] = url;
+  }
+  const q = v.liveQuery ?? {};
+  const num = (x: unknown, d: number) =>
+    typeof x === 'number' && x > 0 ? x : d;
+  const probeInterval = Number(process.env.TELEMETRY_PROBE_INTERVAL_MS);
+  return {
+    endpoints,
+    publicLinks: {
+      prometheus:
+        process.env.PROMETHEUS_PUBLIC_URL ??
+        v.publicLinks?.prometheus ??
+        endpoints.prometheus,
+      loki:
+        process.env.LOKI_PUBLIC_URL ?? v.publicLinks?.loki ?? endpoints.loki,
+      tempo:
+        process.env.TEMPO_PUBLIC_URL ?? v.publicLinks?.tempo ?? endpoints.tempo,
+    } as { prometheus: string; loki: string; tempo: string },
+    http: {
+      maxConcurrent: num(q.maxConcurrent, 4),
+      minIntervalMs: num(q.minIntervalMs, 100),
+      timeoutMs: num(q.timeoutMs, 3000),
+      maxBytes: num(q.maxBytes, 5 * 1024 * 1024),
+      breakerFailures: num(q.breakerFailures, 3),
+      breakerCooldownMs: num(q.breakerCooldownMs, 15000),
+      maxQueue: num(q.maxQueue, 32),
+    },
+    probe: {
+      intervalMs:
+        probeInterval > 0 ? probeInterval : num(v.probe?.intervalMs, 15000),
+      failuresToOpen: num(v.probe?.failuresToOpen, 2),
+    },
   };
 }
 
@@ -63,17 +121,64 @@ export function sloConfig() {
     )
   )
     throw new Error('Invalid SLO configuration');
+  const history = v.history ?? 'assume-clean';
+  const latency = v.latency ?? {};
+  const counters = v.counters ?? {};
+  const positive = (n: unknown) => typeof n === 'number' && n > 0;
+  if (
+    !['assume-clean', 'observed-only'].includes(history) ||
+    !(
+      v.lowTrafficMinRequests === undefined ||
+      Number.isInteger(v.lowTrafficMinRequests)
+    ) ||
+    !(latency.thresholdMs === undefined || positive(latency.thresholdMs)) ||
+    !(
+      latency.objective === undefined ||
+      (positive(latency.objective) && latency.objective < 1)
+    ) ||
+    !(
+      counters.intervalSeconds === undefined ||
+      positive(counters.intervalSeconds)
+    ) ||
+    !(
+      counters.gapToleranceIntervals === undefined ||
+      Number.isInteger(counters.gapToleranceIntervals)
+    ) ||
+    !(v.segmentField === undefined || typeof v.segmentField === 'string')
+  )
+    throw new Error('Invalid SLO configuration');
   return {
     services: v.services as Record<string, number>,
     windowDays: v.windowDays as number,
     measurementPoint: v.measurementPoint as string,
-    exclusions: v.exclusions as Record<string, boolean>,
-    tiers: v.tiers as {
-      longMinutes: number;
-      shortMinutes: number;
-      threshold: number;
-    }[],
+    exclusions: v.exclusions as Record<ExclusionKey, boolean>,
+    tiers: v.tiers as BurnTier[],
+    history: history as HistoryAssumption,
+    lowTrafficMinRequests: (v.lowTrafficMinRequests ?? 50) as number,
+    latency: {
+      thresholdMs: (latency.thresholdMs ?? 300) as number,
+      objective: (latency.objective ?? 0.99) as number,
+    },
+    segmentField: (v.segmentField ?? 'merchant') as string,
+    counters: {
+      intervalSeconds: (counters.intervalSeconds ?? 60) as number,
+      gapToleranceIntervals: (counters.gapToleranceIntervals ?? 2) as number,
+    },
   };
+}
+
+/**
+ * Builds the evaluation policy for one service. The objective is resolved by the
+ * caller (database override > YAML > seeded default) so a config change applies to
+ * stored data on the next evaluation without re-ingesting.
+ */
+export function sloPolicy(
+  service: string,
+  objective: number,
+  userVisible: boolean,
+): SloPolicy {
+  const { services: _services, ...policy } = sloConfig();
+  return { ...policy, service, objective, userVisible };
 }
 
 export function recoveryConfig() {

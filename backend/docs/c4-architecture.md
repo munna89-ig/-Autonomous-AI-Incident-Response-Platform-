@@ -24,6 +24,10 @@ flowchart LR
   worker["Nest worker"] -->|Deliver outbox and renew heartbeat| pg
   source["Instrumented workload"] -->|OTLP| otel["OTel Collector"]
   prom["Prometheus"] -->|Scrape| otel
+  api1 -->|PromQL, failover to collector export| prom
+  api1 -->|LogQL| loki
+  api1 -->|TraceQL| tempo
+  worker -->|Probe readiness, record outages| otel
   otel -->|Logs via OTLP HTTP| loki["Loki"]
   otel -->|Sampled traces via OTLP| tempo["Tempo"]
 ```

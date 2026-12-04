@@ -46,6 +46,74 @@ The simulated Scenario A acceptance sample contains 30,000 requests and 4,260 er
 | `GET /revisions` | Page through fixture configuration revisions |
 | `GET /history/:entityId` | Read events in order. URL-encode the full stream ID |
 
+## Phase 2: SLO engine (R1, R8)
+
+| HTTP route | Behavior |
+| --- | --- |
+| `GET /slo/evaluate?stream=<id>&service=<svc>` | Replays a stored stream and evaluates it under the current policy. `service` defaults to `measurementPoint` (gateway-edge) |
+| `GET /slo/export?service=<svc>&format=openslo\|prometheus` | YAML export of the SLO or the burn-rate recording and alert rules |
+
+CLI: `npm run phase1 -- evaluate "<stream>" [service]`.
+
+The report contains:
+
+- the user-visible SLI from raw requests (`requestPath`) and from metric series (`metricPath`), with `pathAgreement`
+- per-rule exclusion counts with the SLI recomputed without each rule
+- canary health and the shed rate
+- retry amplification (`upstream_rq_total`, `upstream_rq_retry`, failed-attempt rate, attempts per failed request, load amplification)
+- the 4-tier ladder with single-window and two-window decisions
+- remaining error budget, Occurrences vs Timeslices
+- counter resets, scrape gaps and the no-data alert (`counter_samples` evidence)
+- p99 latency SLI per route, and per-merchant SLI with a low-traffic guard
+
+Missing evidence is listed in `evidenceGaps`, and every assumption is listed in `assumptions`. `PATCH /slo/:service` followed by another evaluate recomputes the burn rate and tier decisions on the stored data.
+
+Policy keys live in `config/slo.config.yaml`: `tiers`, `exclusions`, `history` (`assume-clean` | `observed-only`), `lowTrafficMinRequests`, `latency`, `segmentField` and `counters`.
+
+`npm run sample:generate` also writes simulated Scenario B, C and D files to `fixtures/simulated/` (git-ignored). `test/unit/slo/` checks Scenarios A, B, C, D and N, the SLO change and 72h counters against the blueprint's corrected numbers. Evidence label: **simulated**. These are not the official pack. Re-run against `fixtures/corrected/` once the pack is placed there.
+
+## Phase 3: Collect and Correlate (R7, R9)
+
+| HTTP route | Behavior |
+| --- | --- |
+| `GET /correlate?stream=<id>` | Correlate stage over a stored fixture stream |
+| `GET /telemetry/status` | Collect mode (`normal`, `degraded`, `read-only`), labels, sources down and the outage history, all projected from the `telemetry/health` event stream |
+| `GET /telemetry/evidence?service=<svc>[&start&end&metric&traceId&traceql]` | Live PromQL, LogQL and TraceQL evidence. Each record and query carries a `link` that opens the same query in the backend |
+
+`GET /correlate` joins requests, spans, logs and metric exemplars:
+
+- by `trace_id` and W3C `traceparent`
+- by `x-request-id`
+- by exemplars
+- services, by normalized labels (old OTel semconv names are translated at the boundary)
+
+A CLIENT span with no matching SERVER span is reported in `orphanClientSpans` as positive evidence that the request never reached the callee. These are listed as `gaps` with sample IDs:
+
+- failed joins
+- broken traceparents
+- split tail sampling (missing parent span)
+- dropped exemplars
+- head-sampled-out traces
+- unavailable sources
+
+Set `telemetry: live` in `config/adapters.config.yaml`, or `TELEMETRY_ADAPTER=live`; Compose does this. Endpoints can be overridden with `PROMETHEUS_URL`, `COLLECTOR_EXPORT_URL`, `COLLECTOR_HEALTH_URL`, `LOKI_URL` and `TEMPO_URL`. Browser link bases use the `*_PUBLIC_URL` variables or `publicLinks`.
+
+Each backend has its own bounded client: bulkhead, pacing, timeout, response cap and circuit breaker. Metrics come from Prometheus first and fail over to the collector's own `:8889` export. If both fail, the stage reports READ-ONLY degraded mode as a gap instead of failing.
+
+The worker probes the backends every `TELEMETRY_PROBE_INTERVAL_MS`. A source must fail 2 probes in a row before it is marked down. Only down and up transitions are stored. During a collector outage the status carries a `DEGRADED` label, and any evidence window overlapping it is labelled. Samples re-delivered after recovery are dropped by a per-series high-water mark, so nothing is counted twice.
+
+CI stops the real collector for 90 seconds and checks:
+
+- the degraded label appears
+- reads keep working
+- the platform returns to `normal`
+- exactly one collector outage is recorded
+
+Evidence labels:
+
+- **measured**: the collector outage in CI, and evidence links checked against live Prometheus, Loki and Tempo
+- **simulated**: correlation scenarios and the re-delivery dedup, checked by unit tests
+
 ## Architecture
 
 Domain entities, symbols, ports and fixture use cases live under `src/domain/`. Nest binds the ports in the composition root. Driving adapters expose HTTP, CLI and worker entry points. Driven adapters own fixture decoding and PostgreSQL access. TypeORM migrations and seeds implement the persistence role labeled Prisma in the planning tree. See [C4 diagrams](docs/c4-architecture.md), [architecture decisions](docs/adr/) and [the phase map](docs/phase-map.md).

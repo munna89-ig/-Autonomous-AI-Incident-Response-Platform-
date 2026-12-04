@@ -9,6 +9,17 @@ tiers:
   - { longMinutes: 360, shortMinutes: 30, threshold: 6 }
   - { longMinutes: 1440, shortMinutes: 120, threshold: 3 }
   - { longMinutes: 4320, shortMinutes: 360, threshold: 1 }
+# assume-clean: windows reaching before the data start assume zero errors at the observed rate.
+# observed-only: such windows are marked insufficientHistory and never fire.
+history: assume-clean
+lowTrafficMinRequests: 50
+latency:
+  thresholdMs: 300
+  objective: 0.99
+segmentField: merchant
+counters:
+  intervalSeconds: 60
+  gapToleranceIntervals: 2
 services:
   gateway-edge: 0.999
   payments-api: 0.999
