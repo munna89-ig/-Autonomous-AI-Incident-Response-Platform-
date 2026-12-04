@@ -1,3 +1,4 @@
+import { readStoredSession } from "./auth";
 import type { AutonomyLevel, OperatorRole } from "./types";
 
 /** Phase 5 incident API (backend /incidents), proxied through /api/ops. */
@@ -112,11 +113,16 @@ async function call<T>(
   op?: Operator,
   key?: string,
 ): Promise<ApiResult<T>> {
+  const token = readStoredSession()?.accessToken;
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
   };
-  if (op) headers["X-Operator-Role"] = op.role;
-  if (op?.name) headers["X-Operator"] = op.name;
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  } else {
+    if (op) headers["X-Operator-Role"] = op.role;
+    if (op?.name) headers["X-Operator"] = op.name;
+  }
   if (key) headers["Idempotency-Key"] = key;
   const res = await fetch(`${API_BASE}${path}`, {
     method,

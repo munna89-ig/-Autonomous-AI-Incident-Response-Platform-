@@ -8,6 +8,9 @@ import { PostgresCatalog } from './adapters/driven/persistence/catalog-query.ada
 import { JsonFixtureSource } from './adapters/driven/telemetry/fixture-telemetry.adapter.js';
 import { SystemClock } from './adapters/driven/clock/system-clock.adapter.js';
 import { SimulatedGitOps } from './adapters/driven/remediation/simulated-gitops.adapter.js';
+import { PostgresUserRepository } from './adapters/driven/persistence/postgres-user-repository.adapter.js';
+import { BcryptPasswordHasher } from './adapters/driven/auth/bcrypt-password-hasher.adapter.js';
+import { HmacTokenService } from './adapters/driven/auth/hmac-token.adapter.js';
 import { adapterConfig } from './config/config.loader.js';
 
 @Module({
@@ -37,6 +40,13 @@ import { adapterConfig } from './config/config.loader.js';
     },
     { provide: TOKENS.clock, useClass: SystemClock },
     { provide: TOKENS.remediation, useFactory: () => new SimulatedGitOps() },
+    {
+      provide: TOKENS.users,
+      inject: [DataSource],
+      useFactory: (db: DataSource) => new PostgresUserRepository(db),
+    },
+    { provide: TOKENS.hasher, useFactory: () => new BcryptPasswordHasher() },
+    { provide: TOKENS.tokens, useFactory: () => new HmacTokenService() },
   ],
   exports: [
     DataSource,
@@ -46,6 +56,9 @@ import { adapterConfig } from './config/config.loader.js';
     TOKENS.fixtures,
     TOKENS.clock,
     TOKENS.remediation,
+    TOKENS.users,
+    TOKENS.hasher,
+    TOKENS.tokens,
   ],
 })
 export class PersistenceModule implements OnApplicationShutdown {

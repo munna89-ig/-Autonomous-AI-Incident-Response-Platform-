@@ -74,3 +74,47 @@ export const Notification = new EntitySchema<{
     payload: { type: 'jsonb' },
   },
 });
+
+export const TeamRow = new EntitySchema<{
+  id: string;
+  name: string;
+}>({
+  name: 'Team',
+  tableName: 'teams',
+  schema,
+  columns: {
+    id: { type: 'text', primary: true },
+    name: { type: 'text' },
+  },
+});
+
+export const UserRow = new EntitySchema<{
+  id: string;
+  fullName: string;
+  email: string;
+  passwordHash: string;
+  role: string;
+  teamId: string | null;
+  avatarUrl: string | null;
+  isActive: boolean;
+  lastLoginAt: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+}>({
+  name: 'User',
+  tableName: 'users',
+  schema,
+  columns: {
+    id: { type: 'uuid', primary: true },
+    fullName: { name: 'full_name', type: 'text' },
+    email: { type: 'text' },
+    passwordHash: { name: 'password_hash', type: 'text' },
+    role: { type: 'text' },
+    teamId: { name: 'team_id', type: 'text', nullable: true },
+    avatarUrl: { name: 'avatar_url', type: 'text', nullable: true },
+    isActive: { name: 'is_active', type: 'boolean' },
+    lastLoginAt: { name: 'last_login_at', type: 'timestamptz', nullable: true },
+    createdAt: { name: 'created_at', type: 'timestamptz', createDate: true },
+    updatedAt: { name: 'updated_at', type: 'timestamptz', updateDate: true },
+  },
+});

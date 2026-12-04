@@ -1,10 +1,18 @@
 import 'reflect-metadata';
 import { readFileSync } from 'node:fs';
 import { DataSource } from 'typeorm';
-import { EventRow, Notification, Outbox, Receipt } from './entities.js';
+import {
+  EventRow,
+  Notification,
+  Outbox,
+  Receipt,
+  TeamRow,
+  UserRow,
+} from './entities.js';
 import { PhaseOne1796256000000 } from '../../../../typeorm/migrations/initial-migration.js';
 
 import { PhaseOneCatalog1796256001000 } from '../../../../typeorm/migrations/phase-one-catalog.js';
+import { UserAuthRbac1796256002000 } from '../../../../typeorm/migrations/user-auth-rbac.js';
 
 export function database(url = process.env.DATABASE_URL) {
   if (!url) throw new Error('Set DATABASE_URL before opening the event store');
@@ -31,8 +39,12 @@ export function database(url = process.env.DATABASE_URL) {
           rejectUnauthorized: true,
           ...(ca && { ca: readFileSync(ca, 'utf8') }),
         },
-    entities: [EventRow, Receipt, Outbox, Notification],
-    migrations: [PhaseOne1796256000000, PhaseOneCatalog1796256001000],
+    entities: [EventRow, Receipt, Outbox, Notification, TeamRow, UserRow],
+    migrations: [
+      PhaseOne1796256000000,
+      PhaseOneCatalog1796256001000,
+      UserAuthRbac1796256002000,
+    ],
     migrationsTableName: 'cha_bagan_typeorm_migrations',
     synchronize: false,
     installExtensions: false,

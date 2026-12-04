@@ -16,6 +16,10 @@ import type { AuditStore } from '../../../../domain/ports/driven/audit-store.por
 import type { CatalogQuery } from '../../../../domain/ports/driven/catalog-query.port.js';
 import type { Clock } from '../../../../domain/ports/driven/clock.port.js';
 import type { Reasoning } from '../../../../domain/ports/driven/reasoning.port.js';
+import type { TokenService } from '../../../../domain/ports/driven/auth-tokens.port.js';
+import type { UserRepository } from '../../../../domain/ports/driven/user-repository.port.js';
+import { checkPermission } from '../../../../domain/auth/rbac.js';
+import { resolveRequestIdentity } from '../auth-context.js';
 import { TOKENS } from '../../../../domain/ports/tokens.js';
 import {
   AUTONOMY_LEVELS,
@@ -42,6 +46,8 @@ export class AgentController {
     @Inject(TOKENS.catalog) private readonly catalog: CatalogQuery,
     @Inject(TOKENS.clock) private readonly clock: Clock,
     @Inject(TOKENS.reasoning) private readonly reasoning: Reasoning,
+    @Inject(TOKENS.users) private readonly users: UserRepository,
+    @Inject(TOKENS.tokens) private readonly tokens: TokenService,
   ) {}
 
   @Get('status') async status() {
@@ -126,9 +132,22 @@ export class AgentController {
     @Headers() headers: Record<string, string | undefined>,
     @Body() body: Record<string, unknown>,
   ) {
-    const role = headers['x-operator-role'];
-    if (role === 'Manager') {
-      throw new ForbiddenException('Role Manager may not toggle the Kill Switch');
+    const identity = await resolveRequestIdentity(
+      headers,
+      this.users,
+      this.tokens,
+    );
+    const role = identity.operatorRole;
+    if (role) {
+      const authz = checkPermission(
+        { role, teamId: identity.teamId ?? null },
+        'kill_switch:activate',
+      );
+      if (!authz.allowed) {
+        throw new ForbiddenException(
+          authz.reason ?? `Role ${role} may not toggle the Kill Switch`,
+        );
+      }
     }
     const active =
       typeof body?.active === 'boolean'
@@ -139,8 +158,9 @@ export class AgentController {
     if (active === null) {
       throw new BadRequestException('Expected boolean field "active"');
     }
-    const actor =
-      typeof body.actor === 'string' && body.actor.trim()
+    const actor = identity.authenticated
+      ? (identity.actor ?? 'operator')
+      : typeof body.actor === 'string' && body.actor.trim()
         ? body.actor.trim()
         : (headers['x-operator'] ?? 'operator');
     const reason =
@@ -161,6 +181,8 @@ export class AgentController {
     return setKillSwitch(this.store, this.clock, {
       active,
       actor,
+      actorUserId: identity.actorUserId,
+      actorRole: role ?? undefined,
       reason,
       openIncidentIds,
       idempotencyKey:
@@ -199,9 +221,20 @@ export class AgentController {
     @Headers() headers: Record<string, string | undefined>,
     @Body() body: Record<string, unknown>,
   ) {
-    const role = headers['x-operator-role'] ?? 'SRE';
-    if (role === 'Manager') {
-      throw new ForbiddenException('Role Manager may not edit remediation plans');
+    const identity = await resolveRequestIdentity(
+      headers,
+      this.users,
+      this.tokens,
+    );
+    const role = identity.operatorRole ?? 'SRE';
+    const authz = checkPermission(
+      { role, teamId: identity.teamId ?? null },
+      'plan:edit',
+    );
+    if (!authz.allowed) {
+      throw new ForbiddenException(
+        authz.reason ?? `Role ${role} may not edit remediation plans`,
+      );
     }
     if (typeof body?.step !== 'number' || !Number.isInteger(body.step)) {
       throw new BadRequestException('Expected integer field "step"');
@@ -212,7 +245,8 @@ export class AgentController {
         step: body.step,
         title: typeof body.title === 'string' ? body.title : undefined,
         target: typeof body.target === 'string' ? body.target : undefined,
-        actor: headers['x-operator'] ?? 'operator',
+        actor: identity.actor ?? 'operator',
+        actorUserId: identity.actorUserId,
         role,
       });
     } catch (err) {

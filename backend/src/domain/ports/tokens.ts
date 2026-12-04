@@ -11,4 +11,7 @@ export const TOKENS = {
   changes: Symbol('ChangeEventQuery'),
   remediation: Symbol('RemediationGateway'),
   reasoning: Symbol('ReasoningPort'),
+  users: Symbol('UserRepository'),
+  hasher: Symbol('PasswordHasher'),
+  tokens: Symbol('TokenService'),
 } as const;

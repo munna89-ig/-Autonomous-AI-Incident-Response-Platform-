@@ -100,6 +100,12 @@ function validate(
         ? req.actor.trim().slice(0, 64)
         : 'anonymous',
     role: req.role as OperatorRole,
+    ...(typeof req.actorUserId === 'string' && req.actorUserId.trim()
+      ? { userId: req.actorUserId.trim().slice(0, 128) }
+      : {}),
+    ...(typeof req.teamId === 'string' && req.teamId.trim()
+      ? { teamId: req.teamId.trim().slice(0, 64) }
+      : {}),
   };
   return { key: req.idempotencyKey as string, body, actor };
 }
@@ -218,6 +224,7 @@ export async function executeAction(
             idempotencyKey: action.idempotencyKey,
             requestKey: v.key,
             by: v.actor.name,
+            ...(v.actor.userId ? { actorUserId: v.actor.userId } : {}),
             role: v.actor.role,
             originalOutcome: prior.outcome,
           },
@@ -309,6 +316,8 @@ export async function executeAction(
       effect: asJson(saga.effect),
       requestKey: v.key,
       by: v.actor.name,
+      ...(v.actor.userId ? { actorUserId: v.actor.userId } : {}),
+      role: v.actor.role,
       result: { ...result },
     },
   });
@@ -481,6 +490,8 @@ export async function verifyIncident(
     outage: a.outage,
     budget,
     checkedBy: v.actor.name,
+    ...(v.actor.userId ? { actorUserId: v.actor.userId } : {}),
+    checkedByRole: v.actor.role,
   };
 
   const events: DomainEvent[] = [];

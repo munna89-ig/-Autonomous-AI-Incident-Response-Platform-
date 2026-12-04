@@ -4,28 +4,18 @@ import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Eye, EyeOff, Lock, LogIn, Mail, Moon, Sun } from "lucide-react";
-import type { OperatorRole } from "@/lib/types";
+import {
+  OPERATOR_SESSION_KEY,
+  loginWithBackend,
+  mapBackendRole,
+  saveStoredSession,
+  type OperatorSession,
+} from "@/lib/auth";
 
-export const OPERATOR_SESSION_KEY = "cha_bagan_operator_session";
+export { OPERATOR_SESSION_KEY, type OperatorSession };
 
 const BG_IMAGE_URL =
   "https://teabazarbd.com/wp-content/uploads/2024/03/Untitled-design-81.jpg.webp";
-
-export interface OperatorSession {
-  email: string;
-  name: string;
-  role: OperatorRole;
-  signedInAt: string;
-}
-
-function deriveName(email: string): string {
-  const local = email.split("@")[0]?.trim() || "operator";
-  return local
-    .split(/[._-]+/)
-    .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(" ");
-}
 
 function TeaLeafMark({ className = "h-8 w-8" }: { className?: string }) {
   return (
@@ -88,26 +78,7 @@ export function LiquidGlassLogin() {
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  function saveAndEnter(nextEmail: string) {
-    const session: OperatorSession = {
-      email: nextEmail.trim(),
-      name: deriveName(nextEmail.trim()),
-      role: "SRE",
-      signedInAt: new Date().toISOString(),
-    };
-    try {
-      const storage = remember ? window.localStorage : window.sessionStorage;
-      storage.setItem(OPERATOR_SESSION_KEY, JSON.stringify(session));
-      (remember ? window.sessionStorage : window.localStorage).removeItem(
-        OPERATOR_SESSION_KEY,
-      );
-    } catch {
-      // Ignore storage errors in restricted environments.
-    }
-    router.push("/");
-  }
-
-  function handleSubmit(e: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError(null);
     setNotice(null);
@@ -116,23 +87,38 @@ export function LiquidGlassLogin() {
       setError("Please enter a valid email address.");
       return;
     }
-    if (password.length < 4) {
-      setError("Password must be at least 4 characters.");
+    if (!password) {
+      setError("Please enter your password.");
       return;
     }
     setSubmitting(true);
-    setTimeout(() => {
-      saveAndEnter(trimmedEmail);
-    }, 240);
+    try {
+      const auth = await loginWithBackend(trimmedEmail, password);
+      const session: OperatorSession = {
+        email: auth.user.email,
+        name: auth.user.fullName,
+        role: mapBackendRole(auth.user.role),
+        backendRole: auth.user.role,
+        userId: auth.user.id,
+        teamId: auth.user.teamId,
+        accessToken: auth.accessToken,
+        signedInAt: new Date().toISOString(),
+      };
+      saveStoredSession(session, remember);
+      router.push("/");
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : "Unable to authenticate.";
+      setError(msg);
+      setSubmitting(false);
+    }
   }
 
   function handleGoogleSso() {
     setError(null);
-    setNotice(null);
-    setSubmitting(true);
-    setTimeout(() => {
-      saveAndEnter("operator.google@kolapata.example");
-    }, 240);
+    setNotice(
+      "Google SSO is disabled for local operator accounts. Sign in with your @chabagan.ops email and password.",
+    );
   }
 
   return (

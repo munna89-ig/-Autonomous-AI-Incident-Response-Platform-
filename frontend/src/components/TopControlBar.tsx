@@ -49,6 +49,9 @@ interface TopControlBarProps {
   fixturePath: string | null;
   loadingFixture: boolean;
   operatorEmail?: string | null;
+  operatorName?: string | null;
+  operatorTeamId?: string | null;
+  sessionAuthenticated?: boolean;
   onSignOut?: () => void;
 }
 
@@ -69,8 +72,13 @@ export function TopControlBar({
   fixturePath,
   loadingFixture,
   operatorEmail,
+  operatorName,
+  operatorTeamId,
+  sessionAuthenticated,
   onSignOut,
 }: TopControlBarProps) {
+  const canControlAutonomy = role === "SRE" || role === "Platform";
+  const canToggleKillSwitch = role === "SRE" || role === "Platform";
   const healthDot =
     health.mode === "live"
       ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]"
@@ -152,17 +160,25 @@ export function TopControlBar({
           </div>
 
           {/* Role Switcher */}
-          <div className="flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900/80 p-1">
+          <div
+            className="flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900/80 p-1"
+            title={
+              sessionAuthenticated
+                ? `Role enforced by authenticated session (${role}${operatorTeamId ? ` · ${operatorTeamId}` : ""})`
+                : "Select operator role"
+            }
+          >
             <UserCheck className="ml-1 h-3.5 w-3.5 text-zinc-400" />
             {ROLES.map((r) => (
               <button
                 key={r}
                 type="button"
+                disabled={Boolean(sessionAuthenticated && role !== r)}
                 onClick={() => onRoleChange(r)}
                 className={`rounded px-2 py-1 text-[11px] font-medium transition ${
                   role === r
                     ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
-                    : "text-zinc-400 hover:text-zinc-200"
+                    : "text-zinc-400 hover:text-zinc-200 disabled:opacity-35 disabled:cursor-not-allowed"
                 }`}
               >
                 {r}
@@ -174,13 +190,18 @@ export function TopControlBar({
           <div className="flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900/80 p-1">
             {(["L0", "L1", "L2", "L3"] as AutonomyLevel[]).map((lvl) => {
               const active = autonomy === lvl;
-              const disabled = killSwitchActive && lvl !== "L0";
+              const disabled =
+                !canControlAutonomy || (killSwitchActive && lvl !== "L0");
               return (
                 <button
                   key={lvl}
                   type="button"
                   disabled={disabled}
-                  title={`${AUTONOMY_META[lvl].label}: ${AUTONOMY_META[lvl].desc}`}
+                  title={
+                    !canControlAutonomy
+                      ? `Role ${role} may not control autonomy`
+                      : `${AUTONOMY_META[lvl].label}: ${AUTONOMY_META[lvl].desc}`
+                  }
                   onClick={() => onAutonomyChange(lvl)}
                   className={`rounded px-2 py-1 font-mono text-[11px] font-semibold transition ${
                     active
@@ -221,13 +242,20 @@ export function TopControlBar({
             href="/login"
             title={
               operatorEmail
-                ? `Signed in as ${operatorEmail} — switch operator`
+                ? `Signed in as ${operatorName ?? operatorEmail}${operatorTeamId ? ` (${operatorTeamId})` : ""} — switch operator`
                 : "Open Liquid Glass operator login"
             }
             className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.06] px-2.5 py-1.5 text-xs font-medium text-zinc-200 backdrop-blur-md hover:border-emerald-400/40 hover:bg-emerald-500/15 hover:text-emerald-200 transition"
           >
             <LogIn className="h-3.5 w-3.5" />
-            <span>{operatorEmail ? operatorEmail.split("@")[0] : "Login"}</span>
+            <span>
+              {operatorName ?? (operatorEmail ? operatorEmail.split("@")[0] : "Login")}
+            </span>
+            {operatorTeamId && (
+              <span className="rounded bg-emerald-500/15 px-1 py-0.5 font-mono text-[10px] text-emerald-300">
+                {operatorTeamId.replace("TEAM-", "")}
+              </span>
+            )}
           </Link>
 
           {onSignOut && (
@@ -244,8 +272,14 @@ export function TopControlBar({
           {/* Kill Switch */}
           <button
             type="button"
+            disabled={!canToggleKillSwitch}
+            title={
+              canToggleKillSwitch
+                ? "Toggle emergency Kill Switch"
+                : `Role ${role} may not activate Kill Switch`
+            }
             onClick={onToggleKillSwitch}
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-mono text-xs font-bold uppercase tracking-wide transition ${
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-mono text-xs font-bold uppercase tracking-wide transition disabled:opacity-40 disabled:cursor-not-allowed ${
               killSwitchActive
                 ? "border-rose-400 bg-rose-600 text-white shadow-[0_0_16px_rgba(225,29,72,0.5)]"
                 : "border-rose-500/50 bg-rose-500/15 text-rose-300 hover:bg-rose-600 hover:text-white"
