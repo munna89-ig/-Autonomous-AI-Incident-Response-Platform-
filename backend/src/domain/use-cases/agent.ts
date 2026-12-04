@@ -82,6 +82,8 @@ export async function setKillSwitch(
   input: {
     active: boolean;
     actor: string;
+    actorUserId?: string;
+    actorRole?: string;
     reason: string;
     idempotencyKey?: string;
     openIncidentIds?: readonly string[];
@@ -106,6 +108,7 @@ export async function setKillSwitch(
       const dropEvent = ev.decision('autonomy', {
         value: 'L0',
         actor: input.actor,
+        ...(input.actorUserId ? { actorUserId: input.actorUserId } : {}),
         role: 'platform',
         at,
         note: `Kill Switch engaged: ${input.reason}`,
@@ -131,6 +134,8 @@ export async function setKillSwitch(
   const payload: Fields = {
     active: input.active,
     actor: input.actor,
+    ...(input.actorUserId ? { actorUserId: input.actorUserId } : {}),
+    ...(input.actorRole ? { actorRole: input.actorRole } : {}),
     reason: input.reason,
     at,
     effectiveAutonomy: input.active ? 'L0' : 'L1',
@@ -241,6 +246,7 @@ export async function editIncidentPlan(
     title?: string;
     target?: string;
     actor: string;
+    actorUserId?: string;
     role: string;
   },
 ): Promise<{
@@ -289,6 +295,7 @@ export async function editIncidentPlan(
       ev.decision('plan', {
         value: 'edited',
         actor: input.actor,
+        ...(input.actorUserId ? { actorUserId: input.actorUserId } : {}),
         role: input.role,
         at,
         note: `Edited step ${input.step}`,

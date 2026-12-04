@@ -115,6 +115,12 @@ function openRequest(req: CommandRequest) {
           ? req.actor.trim().slice(0, 64)
           : 'anonymous',
       role: req.role as OperatorRole,
+      ...(typeof req.actorUserId === 'string' && req.actorUserId.trim()
+        ? { userId: req.actorUserId.trim().slice(0, 128) }
+        : {}),
+      ...(typeof req.teamId === 'string' && req.teamId.trim()
+        ? { teamId: req.teamId.trim().slice(0, 64) }
+        : {}),
     } satisfies Actor,
     fingerprint: canonical({
       command: 'open',

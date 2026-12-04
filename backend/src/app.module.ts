@@ -13,6 +13,7 @@ import { AttributionController } from './adapters/driving/http/controllers/attri
 import { IncidentsController } from './adapters/driving/http/controllers/incidents.controller.js';
 import { AgentController } from './adapters/driving/http/controllers/agent.controller.js';
 import { MetaController } from './adapters/driving/http/controllers/meta.controller.js';
+import { AuthController } from './adapters/driving/http/controllers/auth.controller.js';
 import { TelemetryModule } from './telemetry.module.js';
 import { ReasoningModule } from './reasoning.module.js';
 import { ObservabilityModule } from './observability.module.js';
@@ -35,6 +36,7 @@ import { ObservabilityModule } from './observability.module.js';
     IncidentsController,
     AgentController,
     MetaController,
+    AuthController,
   ],
   providers: [AppService],
 })

@@ -27,10 +27,7 @@ import type {
   ServiceRecord,
 } from "@/lib/types";
 import { AttributionBlastPanel } from "./AttributionBlastPanel";
-import {
-  OPERATOR_SESSION_KEY,
-  type OperatorSession,
-} from "./LiquidGlassLogin";
+import { clearStoredSession, readStoredSession } from "@/lib/auth";
 import { LiveIncidentPanel } from "./LiveIncidentPanel";
 import { RemediationSafetyPanel } from "./RemediationSafetyPanel";
 import { SloBurnPanel } from "./SloBurnPanel";
@@ -51,6 +48,9 @@ export function OperatorDashboard() {
   const [bstClock, setBstClock] = useState<string>("UTC+6 (BST)");
   const [role, setRole] = useState<OperatorRole>("SRE");
   const [operatorEmail, setOperatorEmail] = useState<string | null>(null);
+  const [operatorName, setOperatorName] = useState<string | null>(null);
+  const [operatorTeamId, setOperatorTeamId] = useState<string | null>(null);
+  const [sessionAuthenticated, setSessionAuthenticated] = useState(false);
   const [autonomy, setAutonomy] = useState<AutonomyLevel>("L1");
   const [killSwitchActive, setKillSwitchActive] = useState(false);
 
@@ -155,24 +155,15 @@ export function OperatorDashboard() {
     const id = setInterval(tick, 1000);
     const bootstrap = setTimeout(() => {
       tick();
-      try {
-        const raw =
-          window.localStorage.getItem(OPERATOR_SESSION_KEY) ??
-          window.sessionStorage.getItem(OPERATOR_SESSION_KEY);
-        if (raw) {
-          const parsed = JSON.parse(raw) as Partial<OperatorSession>;
-          if (
-            parsed.role &&
-            ["SRE", "Platform", "Service Owner", "Manager"].includes(parsed.role)
-          ) {
-            setRole(parsed.role);
-          }
-          if (typeof parsed.email === "string" && parsed.email) {
-            setOperatorEmail(parsed.email);
-          }
+      const session = readStoredSession();
+      if (session) {
+        if (["SRE", "Platform", "Service Owner", "Manager"].includes(session.role)) {
+          setRole(session.role);
         }
-      } catch {
-        // Ignore unavailable storage or malformed local session.
+        setOperatorEmail(session.email);
+        setOperatorName(session.name ?? null);
+        setOperatorTeamId(session.teamId ?? null);
+        setSessionAuthenticated(Boolean(session.accessToken));
       }
       void refreshBackend();
     }, 0);
@@ -440,12 +431,7 @@ export function OperatorDashboard() {
   }
 
   function handleSignOut() {
-    try {
-      window.localStorage.removeItem(OPERATOR_SESSION_KEY);
-      window.sessionStorage.removeItem(OPERATOR_SESSION_KEY);
-    } catch {
-      // Ignore unavailable storage.
-    }
+    clearStoredSession();
     router.replace("/login");
   }
 
@@ -489,6 +475,9 @@ export function OperatorDashboard() {
         fixturePath={fixturePath}
         loadingFixture={loadingFixture}
         operatorEmail={operatorEmail}
+        operatorName={operatorName}
+        operatorTeamId={operatorTeamId}
+        sessionAuthenticated={sessionAuthenticated}
         onSignOut={handleSignOut}
       />
 

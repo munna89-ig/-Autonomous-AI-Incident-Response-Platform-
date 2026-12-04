@@ -20,6 +20,8 @@ import type { Clock } from '../../../../domain/ports/driven/clock.port.js';
 import type { Reasoning } from '../../../../domain/ports/driven/reasoning.port.js';
 import type { RemediationGateway } from '../../../../domain/ports/driven/remediation.port.js';
 import { buildReasoningAdapter } from '../../../../reasoning.module.js';
+import type { TokenService } from '../../../../domain/ports/driven/auth-tokens.port.js';
+import type { UserRepository } from '../../../../domain/ports/driven/user-repository.port.js';
 import {
   executeAction,
   verifyIncident,
@@ -43,6 +45,11 @@ import {
   recoveryConfig,
 } from '../../../../config/config.loader.js';
 import { attributionCatalog, resolveSloPolicy } from '../catalog-policy.js';
+import {
+  type HttpHeaders,
+  resolveRequestIdentity,
+  type RequestIdentity,
+} from '../auth-context.js';
 import { evidenceLink } from './attribution.controller.js';
 
 const COMMANDS: readonly CommandName[] = [
@@ -62,16 +69,24 @@ function rethrow(err: unknown): never {
   throw err;
 }
 
-type H = Record<string, string | undefined>;
-const request = (headers: H, body: unknown) => {
+type H = HttpHeaders;
+const request = (
+  headers: H,
+  body: unknown,
+  identity?: RequestIdentity,
+  incidentTeams?: readonly string[],
+) => {
   const fromBody =
     body && typeof body === 'object' && !Array.isArray(body)
       ? (body as Record<string, unknown>).idempotencyKey
       : undefined;
   return {
     idempotencyKey: headers['idempotency-key'] ?? fromBody,
-    actor: headers['x-operator'],
-    role: headers['x-operator-role'],
+    actor: identity ? identity.actor : headers['x-operator'],
+    role: identity ? identity.operatorRole : headers['x-operator-role'],
+    actorUserId: identity?.actorUserId,
+    teamId: identity?.teamId,
+    ...(incidentTeams ? { incidentTeams } : {}),
     body,
   };
 };
@@ -91,6 +106,8 @@ export class IncidentsController {
     @Inject(TOKENS.remediation)
     private readonly gateway: RemediationGateway,
     @Inject(TOKENS.reasoning) private readonly reasoning: Reasoning,
+    @Inject(TOKENS.users) private readonly users: UserRepository,
+    @Inject(TOKENS.tokens) private readonly tokens: TokenService,
   ) {}
 
   private deps() {
@@ -102,13 +119,29 @@ export class IncidentsController {
     };
   }
 
+  private async incidentTeams(id: string): Promise<string[] | undefined> {
+    const view = await readIncident(this.store, id).catch(() => null);
+    if (!view?.service) return undefined;
+    const services = await this.catalog.services();
+    const match = services.find((s) => s.id === view.service);
+    return match?.team ? [match.team] : [];
+  }
+
   @Post() async open(
     @Headers() headers: H,
     @Body() body: unknown,
     @Res({ passthrough: true }) res: Response,
   ) {
     const recovery = recoveryConfig();
-    const out = await openIncident(this.deps(), request(headers, body), {
+    const identity = await resolveRequestIdentity(
+      headers,
+      this.users,
+      this.tokens,
+    );
+    const out = await openIncident(
+      this.deps(),
+      request(headers, body, identity),
+      {
       sloPolicy: (service) => resolveSloPolicy(this.catalog, service),
       catalog: await attributionCatalog(this.catalog),
       attribution: attributionConfig(),
@@ -194,12 +227,21 @@ export class IncidentsController {
       body && typeof body === 'object' && !Array.isArray(body)
         ? (body as Record<string, unknown>)
         : {};
+    const identity = await resolveRequestIdentity(
+      headers,
+      this.users,
+      this.tokens,
+    );
+    const teams =
+      identity.operatorRole === 'Service Owner'
+        ? await this.incidentTeams(id)
+        : undefined;
     if (typeof obj.severity === 'string') {
       const out = await commandIncident(
         this.deps(),
         'severity',
         id,
-        request(headers, body),
+        request(headers, body, identity, teams),
         recoveryConfig().safety,
       ).catch(rethrow);
       return out.result;
@@ -220,7 +262,7 @@ export class IncidentsController {
         this.deps(),
         cmd,
         id,
-        request(headers, mappedBody),
+        request(headers, mappedBody, identity, teams),
         recoveryConfig().safety,
       ).catch(rethrow);
       return out.result;
@@ -242,10 +284,15 @@ export class IncidentsController {
     @Headers() headers: H,
     @Body() body: unknown,
   ) {
+    const identity = await resolveRequestIdentity(
+      headers,
+      this.users,
+      this.tokens,
+    );
     const out = await executeAction(
       { store: this.store, clock: this.clock, gateway: this.gateway },
       id,
-      request(headers, body),
+      request(headers, body, identity),
     ).catch(rethrow);
     return out.result;
   }
@@ -257,10 +304,15 @@ export class IncidentsController {
     @Body() body: unknown,
   ) {
     const recovery = recoveryConfig();
+    const identity = await resolveRequestIdentity(
+      headers,
+      this.users,
+      this.tokens,
+    );
     const out = await verifyIncident(
       { store: this.store, clock: this.clock, gateway: this.gateway },
       id,
-      request(headers, body),
+      request(headers, body, identity),
       {
         sloPolicy: (service) => resolveSloPolicy(this.catalog, service),
         verification: recovery.verification,
@@ -285,11 +337,20 @@ export class IncidentsController {
         },
         404,
       );
+    const identity = await resolveRequestIdentity(
+      headers,
+      this.users,
+      this.tokens,
+    );
+    const teams =
+      identity.operatorRole === 'Service Owner'
+        ? await this.incidentTeams(id)
+        : undefined;
     const out = await commandIncident(
       this.deps(),
       command as CommandName,
       id,
-      request(headers, body),
+      request(headers, body, identity, teams),
       recoveryConfig().safety,
     ).catch(rethrow);
     return out.result;

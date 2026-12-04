@@ -33,12 +33,16 @@ export const OPERATOR_ROLES: readonly OperatorRole[] = [
 export interface Actor {
   name: string;
   role: OperatorRole | 'platform';
+  userId?: string;
+  teamId?: string | null;
 }
 
 export interface HumanDecision {
   value: string;
   actor: string;
+  actorUserId?: string;
   role: string;
+  teamId?: string | null;
   at: string;
   note?: string;
 }
@@ -380,7 +384,9 @@ export function project(
         const d = {
           value: text(p.value),
           actor: text(p.actor),
+          ...(p.actorUserId ? { actorUserId: text(p.actorUserId) } : {}),
           role: text(p.role),
+          ...(p.teamId ? { teamId: text(p.teamId) } : {}),
           at: text(p.at),
           ...(p.note ? { note: text(p.note) } : {}),
         };

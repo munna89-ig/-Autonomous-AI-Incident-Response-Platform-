@@ -12,4 +12,7 @@ export const TOKENS = {
   remediation: Symbol('RemediationGateway'),
   reasoning: Symbol('ReasoningPort'),
   observability: Symbol('SelfObservability'),
+  users: Symbol('UserRepository'),
+  hasher: Symbol('PasswordHasher'),
+  tokens: Symbol('TokenService'),
 } as const;

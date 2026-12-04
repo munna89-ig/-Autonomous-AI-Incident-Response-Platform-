@@ -1,3 +1,4 @@
+import { readStoredSession } from "./auth";
 import type { BackendHealth } from "./types";
 
 const API_BASE = "/api/ops";
@@ -40,10 +41,12 @@ export function formatBst(date: Date = new Date()): string {
 }
 
 async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const token = readStoredSession()?.accessToken;
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
     headers: {
       "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(init?.headers ?? {}),
     },
     cache: "no-store",

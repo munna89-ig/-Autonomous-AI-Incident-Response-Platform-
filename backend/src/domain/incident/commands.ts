@@ -5,6 +5,7 @@ import type {
 } from '../entities/audit-event.entity.js';
 import type { IncidentStatus } from '../state-machine/incident-status.enum.js';
 import { allowed } from '../state-machine/lifecycle.js';
+import { checkPermission, type Permission } from '../auth/rbac.js';
 import {
   AUTONOMY_LEVELS,
   evaluateAction,
@@ -249,7 +250,7 @@ export const SPECS: Record<CommandName, Spec> = {
   },
   // RESOLVED only from VERIFYING (with recovery_verified), never from ESCALATED.
   closure: {
-    roles: ['SRE', 'Service Owner'],
+    roles: ['SRE', 'Platform'],
     states: ['VERIFYING'],
     fields: { note: { type: 'string' } },
   },
@@ -307,6 +308,9 @@ export interface CommandRequest {
   idempotencyKey: unknown;
   actor: unknown;
   role: unknown;
+  actorUserId?: unknown;
+  teamId?: unknown;
+  incidentTeams?: readonly string[];
   body: unknown;
 }
 
@@ -367,10 +371,23 @@ export function validateRequest(command: CommandName, req: CommandRequest) {
     typeof req.actor === 'string' && req.actor.trim()
       ? req.actor.trim().slice(0, 64)
       : 'anonymous';
+  const userId =
+    typeof req.actorUserId === 'string' && req.actorUserId.trim()
+      ? req.actorUserId.trim().slice(0, 128)
+      : undefined;
+  const teamId =
+    typeof req.teamId === 'string' && req.teamId.trim()
+      ? req.teamId.trim().slice(0, 64)
+      : undefined;
   const fingerprint = canonical({ command, body });
   return {
     key: req.idempotencyKey as string,
-    actor: { name: actor, role: req.role as OperatorRole } satisfies Actor,
+    actor: {
+      name: actor,
+      role: req.role as OperatorRole,
+      ...(userId ? { userId } : {}),
+      ...(teamId ? { teamId } : {}),
+    } satisfies Actor,
     body,
     fingerprint,
   };
@@ -432,6 +449,28 @@ export function handleCommand(
       `Role ${v.actor.role} may not ${command}`,
       { role: v.actor.role, allowedRoles: [...spec.roles] },
     );
+
+  const permissionMap: Partial<Record<CommandName, Permission>> = {
+    'attribution-decision': 'attribution:decide',
+    'plan-decision': 'remediation:decide',
+    autonomy: 'autonomy:control',
+    closure: 'incident:close',
+  };
+  const permission = permissionMap[command];
+  if (permission && (v.actor.userId || v.actor.teamId)) {
+    const authz = checkPermission(
+      { role: v.actor.role, teamId: v.actor.teamId ?? null },
+      permission,
+      req.incidentTeams ?? [],
+    );
+    if (!authz.allowed) {
+      throw new CommandError('FORBIDDEN', authz.reason ?? `Role ${v.actor.role} may not ${command}`, {
+        role: v.actor.role,
+        teamId: v.actor.teamId ?? null,
+        incidentTeams: req.incidentTeams ? [...req.incidentTeams] : [],
+      });
+    }
+  }
   const decided =
     command === 'plan-decision'
       ? view.decisions.plan
@@ -479,7 +518,9 @@ export function handleCommand(
   const decision = (value: string) => ({
     value,
     actor: v.actor.name,
+    ...(v.actor.userId ? { actorUserId: v.actor.userId } : {}),
     role: v.actor.role,
+    ...(v.actor.teamId ? { teamId: v.actor.teamId } : {}),
     at,
     ...(note ? { note } : {}),
   });

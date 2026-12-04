@@ -57,14 +57,18 @@ export function RemediationSafetyPanel({
   const hasBlockedSafetyGuard = scenario.safetyChain.some(
     (g) => g.status === "blocked" && !g.name.toLowerCase().includes("approval"),
   );
-  const canApproveRole = role === "SRE" || role === "Platform";
+  const canApproveRole =
+    role === "SRE" || role === "Platform" || role === "Service Owner";
   const canApprove =
     canApproveRole &&
     !killSwitchActive &&
     !hasBlockedSafetyGuard &&
     lifecycle === "AWAITING_APPROVAL";
 
-  const canClose = recoveryVerified && lifecycle !== "RESOLVED";
+  const canClose =
+    (role === "SRE" || role === "Platform") &&
+    recoveryVerified &&
+    lifecycle !== "RESOLVED";
 
   return (
     <section className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-4 space-y-4">
