@@ -45,6 +45,7 @@ export interface LoadStage {
   appliedSideEffects?: number | null;
   recordedReplays?: number | null;
   executeReplay?: string;
+  approveHeldByRbac?: boolean;
   note?: string;
 }
 
@@ -54,6 +55,9 @@ export interface LoadResult {
   durationSec?: number;
   passed: boolean;
   totalErrors: number;
+  /** Set when requests could not reach the API at all (it stopped or restarted mid-run). */
+  diagnosis?: string | null;
+  unreachableRequests?: number;
   stages: LoadStage[];
   preflightError?: string;
   meta?: { platformSlo?: unknown; queueDepth?: number | null; alertsFiring?: string[] } | null;
@@ -210,6 +214,11 @@ export function startRun(kind: TestKind, accessToken: string, load?: LoadOptions
       ? [
           vitestEntry,
           "run",
+          // Read vitest.config.ts in memory instead of bundling it into
+          // node_modules/.vite-temp: that temp file is seen by the backend's
+          // `nest start --watch` TypeScript watcher and can restart the API.
+          "--configLoader",
+          "runner",
           "test/unit",
           "test/architecture",
           "test/contracts",

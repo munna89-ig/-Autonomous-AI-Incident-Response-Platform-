@@ -336,6 +336,15 @@ function LoadSection() {
       {error && <p className="mt-3 flex items-center gap-2 text-sm text-[#96361b]"><AlertTriangle className="h-4 w-4" /> {error}</p>}
       {run?.error && <p className="mt-3 flex items-center gap-2 text-sm text-[#96361b]"><AlertTriangle className="h-4 w-4" /> {run.error}</p>}
       {l?.preflightError && <p className="mt-3 text-sm text-[#96361b]">{l.preflightError}</p>}
+      {l?.diagnosis && (
+        <div className="mt-4 flex gap-3 rounded-2xl bg-[#fbe9e0] p-4 text-sm text-[#96361b]">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+          <div>
+            <p className="font-medium">API went down during the run ({fmt(l.unreachableRequests ?? 0)} requests refused)</p>
+            <p className="mt-1 text-xs opacity-90">{l.diagnosis}</p>
+          </div>
+        </div>
+      )}
 
       {l && l.stages.length > 0 && (
         <>

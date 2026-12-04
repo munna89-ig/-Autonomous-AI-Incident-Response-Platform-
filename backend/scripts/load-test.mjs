@@ -72,6 +72,20 @@ function pct(sorted, p) {
   return Number(sorted[idx].toFixed(2));
 }
 
+/** Requests that never reached a running API (refused / reset connection). */
+let unreachableCount = 0;
+let firstUnreachableAt = null;
+
+function isUnreachable(err) {
+  const code = err?.cause?.code ?? err?.code;
+  const hit = ['ECONNREFUSED', 'ECONNRESET', 'EPIPE', 'UND_ERR_SOCKET'].includes(code);
+  if (hit) {
+    unreachableCount += 1;
+    firstUnreachableAt ??= new Date().toISOString();
+  }
+  return hit;
+}
+
 async function timedFetch(path, init = {}, parseJson = false) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
@@ -90,6 +104,8 @@ async function timedFetch(path, init = {}, parseJson = false) {
       ms: performance.now() - t0,
       body: null,
       error: err instanceof Error ? err.message : String(err),
+      // ECONNREFUSED / ECONNRESET mean the API process was not there at all.
+      unreachable: isUnreachable(err),
     };
   } finally {
     clearTimeout(timer);
@@ -183,6 +199,7 @@ async function runIncidentReplayIntegrityStage() {
   let appliedCount = null;
   let replayCount = null;
   let approveFailed = 0;
+  let approveHeldByRbac = false;
   let executeReplay = 'not run: no incident opened';
   if (incidentId) {
     const path = `/incidents/${encodeURIComponent(incidentId)}`;
@@ -199,7 +216,10 @@ async function runIncidentReplayIntegrityStage() {
         },
         true,
       );
-      if (!approve.ok) approveFailed = 1;
+      // A role that may not approve plans (e.g. Service Owner) is correctly refused:
+      // that is RBAC working, not a failure. The execute replay is then skipped.
+      if (approve.status === 403) approveHeldByRbac = true;
+      else if (!approve.ok) approveFailed = 1;
       status = approve.body?.status ?? (await timedFetch(path, {}, true)).body?.status ?? null;
     }
 
@@ -217,6 +237,12 @@ async function runIncidentReplayIntegrityStage() {
       // + 1 sequential duplicate replay to prove action_replayed audit event after initial commit
       execResults.push(await exec());
 
+      // A role without execute permission is refused every time: RBAC working.
+      if (execResults.every((r) => r.status === 403)) {
+        approveHeldByRbac = true;
+        execResults = [];
+      }
+
       const viewRes = await timedFetch(path, {}, true);
       appliedCount = viewRes.body?.applied ? Object.keys(viewRes.body.applied).length : null;
       replayCount = viewRes.body?.replays ?? null;
@@ -226,6 +252,10 @@ async function runIncidentReplayIntegrityStage() {
       executeReplay = `skipped: incident is ${status ?? 'unknown'}, not EXECUTING`;
     }
   }
+
+  if (approveHeldByRbac)
+    executeReplay =
+      'skipped: your role may not approve or execute plans (RBAC 403, as designed); log in as SRE or Platform to test execute replay';
 
   const all = [...opens, ...execResults];
   const latencies = all.map((r) => r.ms).sort((a, b) => a - b);
@@ -244,6 +274,7 @@ async function runIncidentReplayIntegrityStage() {
     uniqueIncidentsCreated: openIds.size,
     executeReplay,
     approveFailed: approveFailed === 1,
+    approveHeldByRbac,
     appliedSideEffects: appliedCount,
     recordedReplays: replayCount,
     incidentId,
@@ -371,7 +402,16 @@ async function main() {
   }
 
   const totalErrors = stages.reduce((sum, s) => sum + s.errorCount, 0);
+  const after = await timedFetch('/healthz');
+  const diagnosis = unreachableCount
+    ? `The API was unreachable for ${unreachableCount} request(s) from ${firstUnreachableAt} (connection refused/reset): it stopped or restarted during the run${after.ok ? ' and is back now' : ' and is still down'}. ` +
+      'Under `nest start --watch` any rebuild restarts it; run the API with `npm run start:prod` for load tests.'
+    : null;
+  if (diagnosis) console.error(`
+DIAGNOSIS: ${diagnosis}`);
   await writeResult({
+    diagnosis,
+    unreachableRequests: unreachableCount,
     target: API_URL,
     concurrency: CONCURRENCY,
     durationSec: DURATION_SEC,
