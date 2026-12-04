@@ -2,7 +2,9 @@ import {
   BadRequestException,
   Body,
   Controller,
+  ForbiddenException,
   Get,
+  Headers,
   HttpCode,
   Inject,
   NotFoundException,
@@ -11,6 +13,7 @@ import {
 } from '@nestjs/common';
 import type { Evidence } from '../../../../domain/entities/observation.entity.js';
 import type { AuditStore } from '../../../../domain/ports/driven/audit-store.port.js';
+import type { CatalogQuery } from '../../../../domain/ports/driven/catalog-query.port.js';
 import type { Clock } from '../../../../domain/ports/driven/clock.port.js';
 import type { Reasoning } from '../../../../domain/ports/driven/reasoning.port.js';
 import { TOKENS } from '../../../../domain/ports/tokens.js';
@@ -20,6 +23,8 @@ import {
 } from '../../../../domain/safety-chain/guards.js';
 import {
   buildIncidentPir,
+  editIncidentPlan,
+  enforceApprovalTimeout,
   getCalibrationReport,
   getKillSwitchState,
   readAgentTrajectory,
@@ -34,6 +39,7 @@ import { buildReasoningAdapter } from '../../../../reasoning.module.js';
 export class AgentController {
   constructor(
     @Inject(TOKENS.auditStore) private readonly store: AuditStore,
+    @Inject(TOKENS.catalog) private readonly catalog: CatalogQuery,
     @Inject(TOKENS.clock) private readonly clock: Clock,
     @Inject(TOKENS.reasoning) private readonly reasoning: Reasoning,
   ) {}
@@ -116,29 +122,104 @@ export class AgentController {
 
   @Post('kill-switch')
   @HttpCode(200)
-  toggleKillSwitch(@Body() body: Record<string, unknown>) {
-    if (!body || typeof body.active !== 'boolean') {
+  async toggleKillSwitch(
+    @Headers() headers: Record<string, string | undefined>,
+    @Body() body: Record<string, unknown>,
+  ) {
+    const role = headers['x-operator-role'];
+    if (role === 'Manager') {
+      throw new ForbiddenException('Role Manager may not toggle the Kill Switch');
+    }
+    const active =
+      typeof body?.active === 'boolean'
+        ? body.active
+        : typeof body?.engaged === 'boolean'
+          ? body.engaged
+          : null;
+    if (active === null) {
       throw new BadRequestException('Expected boolean field "active"');
     }
     const actor =
       typeof body.actor === 'string' && body.actor.trim()
         ? body.actor.trim()
-        : 'operator';
+        : (headers['x-operator'] ?? 'operator');
     const reason =
       typeof body.reason === 'string' && body.reason.trim()
         ? body.reason.trim()
-        : body.active
+        : active
           ? 'Emergency Kill Switch engaged'
           : 'Kill Switch released';
+
+    const openIncidentIds = active
+      ? (await this.catalog.incidents(200)).map((r) =>
+          r.stream.startsWith('incident/')
+            ? r.stream.slice('incident/'.length)
+            : r.stream,
+        )
+      : [];
+
     return setKillSwitch(this.store, this.clock, {
-      active: body.active,
+      active,
       actor,
       reason,
+      openIncidentIds,
       idempotencyKey:
         typeof body.idempotencyKey === 'string'
           ? body.idempotencyKey
-          : undefined,
+          : headers['idempotency-key'],
     });
+  }
+
+  @Post('approval-timeout/:incidentId')
+  @HttpCode(200)
+  async checkApprovalTimeout(
+    @Param('incidentId') incidentId: string,
+    @Body() body: Record<string, unknown>,
+  ) {
+    const timeoutMinutes =
+      typeof body?.timeoutMinutes === 'number' && body.timeoutMinutes > 0
+        ? body.timeoutMinutes
+        : 15;
+    try {
+      return await enforceApprovalTimeout(this.store, this.clock, {
+        incidentId,
+        timeoutMinutes,
+      });
+    } catch (err) {
+      throw new NotFoundException(
+        err instanceof Error ? err.message : 'Incident not found',
+      );
+    }
+  }
+
+  @Post('plan-edit/:incidentId')
+  @HttpCode(200)
+  async editPlan(
+    @Param('incidentId') incidentId: string,
+    @Headers() headers: Record<string, string | undefined>,
+    @Body() body: Record<string, unknown>,
+  ) {
+    const role = headers['x-operator-role'] ?? 'SRE';
+    if (role === 'Manager') {
+      throw new ForbiddenException('Role Manager may not edit remediation plans');
+    }
+    if (typeof body?.step !== 'number' || !Number.isInteger(body.step)) {
+      throw new BadRequestException('Expected integer field "step"');
+    }
+    try {
+      return await editIncidentPlan(this.store, this.clock, {
+        incidentId,
+        step: body.step,
+        title: typeof body.title === 'string' ? body.title : undefined,
+        target: typeof body.target === 'string' ? body.target : undefined,
+        actor: headers['x-operator'] ?? 'operator',
+        role,
+      });
+    } catch (err) {
+      throw new BadRequestException(
+        err instanceof Error ? err.message : 'Plan edit failed',
+      );
+    }
   }
 
   @Get('learn/calibration') calibration() {

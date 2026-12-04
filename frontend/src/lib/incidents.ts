@@ -75,26 +75,6 @@ export interface LiveIncident {
   escalations: { reason: string; guard?: string; at: string }[];
   rounds: { endedBy: string; at: string }[];
   reopened: number;
-  agent?: {
-    runs: {
-      runId: string;
-      outcome: string;
-      reasoner: string;
-      steps: number;
-      rejections: number;
-      injections: number;
-      stop?: { layer: string; guard: string; reason: string } | null;
-      fallbacks?: string[];
-    }[];
-    trajectory: {
-      runId: string;
-      step: number;
-      tool: string | null;
-      reflection: string;
-      guardrails: { layer: string; guard: string; verdict: string }[];
-    }[];
-    injections: { source: string; id: string; excerpt: string }[];
-  };
   applied: Record<string, { step: number; mechanism: string; outcome: string }>;
   replays: number;
   saga: { name: string; status: string; detail: Record<string, unknown> }[];
@@ -263,5 +243,3 @@ export const reopenIncident = (
   op: Operator,
   key = newKey("reopen"),
 ) => command(id, "reopen", { reason }, op, key);
-export const runAgent = (id: string, op: Operator, key = newKey("agent")) =>
-  command(id, "agent", {}, op, key);

@@ -10,7 +10,6 @@ import {
   executeIncidentAction,
   reopenIncident,
   resumeIncident,
-  runAgent,
   verifyIncident,
   getIncident,
   openIncident,
@@ -28,7 +27,6 @@ const DEMOS = [
   { code: "G", label: "G · Argo CD vs auto-tuner contention" },
   { code: "H", label: "H · remediation fails (Phase 6)" },
   { code: "M", label: "M · metastable retry storm (Phase 6)" },
-  { code: "Q", label: "Q · prompt injection in logs and commits (Phase 7)" },
   { code: "L", label: "L · dependency outage" },
   { code: "P", label: "P · ambiguous → NEEDS_REVIEW" },
 ];
@@ -429,62 +427,6 @@ export function LiveIncidentPanel({ role, autonomy, backendLive }: Props) {
                   {incident.reopened ? ` · reopened ×${incident.reopened}` : ""}
                 </div>
               )}
-
-              <div className="space-y-2 rounded border border-amber-700/40 bg-amber-950/20 p-2">
-                <div className="flex items-center gap-2 font-mono text-[11px] text-amber-300">
-                  Phase 7 · bounded agent (observe → propose; guardrails in
-                  code)
-                  <button
-                    className="rounded bg-amber-700 px-2 py-0.5 text-white disabled:opacity-40"
-                    disabled={busy}
-                    onClick={() =>
-                      void run("run agent", () => runAgent(incident.id, op))
-                    }
-                  >
-                    Run agent
-                  </button>
-                </div>
-                {incident.agent?.runs.slice(-1).map((r) => (
-                  <div
-                    key={r.runId}
-                    className="font-mono text-[10px] text-amber-200"
-                  >
-                    {r.runId} · {r.reasoner} · {r.outcome} · steps {r.steps} ·
-                    rejections {r.rejections} · injections {r.injections}
-                    {r.stop
-                      ? ` · stopped by ${r.stop.layer}/${r.stop.guard}`
-                      : ""}
-                    {r.fallbacks?.length
-                      ? ` · fallback: ${r.fallbacks.join("; ")}`
-                      : ""}
-                  </div>
-                ))}
-                {incident.agent && incident.agent.injections.length > 0 && (
-                  <div className="font-mono text-[10px] text-rose-300">
-                    injection flagged (treated as data):{" "}
-                    {incident.agent.injections
-                      .map((f) => `${f.source}:${f.id}`)
-                      .join(", ")}
-                  </div>
-                )}
-                {incident.agent && incident.agent.trajectory.length > 0 && (
-                  <ol className="list-decimal pl-5 font-mono text-[10px] text-amber-100/80">
-                    {incident.agent.trajectory
-                      .filter(
-                        (s) => s.runId === incident.agent?.runs.at(-1)?.runId,
-                      )
-                      .map((s) => (
-                        <li key={`${s.runId}-${s.step}`}>
-                          {s.tool ?? "—"}: {s.reflection}{" "}
-                          {s.guardrails
-                            .filter((g) => g.verdict !== "pass")
-                            .map((g) => `[${g.verdict} ${g.layer}/${g.guard}]`)
-                            .join(" ")}
-                        </li>
-                      ))}
-                  </ol>
-                )}
-              </div>
 
               <div className="space-y-2 rounded border border-sky-700/40 bg-sky-950/20 p-2">
                 <div className="font-mono text-[11px] text-sky-300">

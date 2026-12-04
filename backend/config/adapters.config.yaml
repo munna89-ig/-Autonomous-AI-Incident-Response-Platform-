@@ -12,8 +12,8 @@ notifications: in-app
 fixtureDirectory: fixtures
 agent:
   faultFixture: fixtures/agentic/llm-faults.json
-  llmModel: gemini-2.5-flash
-  llmTimeoutMs: 12000
+  llmModel: gemini-flash-lite-latest
+  llmTimeoutMs: 15000
   llmBreakerFailures: 2
   llmBreakerCooldownMs: 30000
   llmMaxConcurrent: 2
@@ -22,7 +22,7 @@ agent:
     maxSteps: 10
     maxToolCalls: 8
     maxTokens: 12000
-    maxWallClockMs: 30000
+    maxWallClockMs: 60000
     maxActionsPerHour: 5
     maxRepeatedPlans: 3
 endpoints:

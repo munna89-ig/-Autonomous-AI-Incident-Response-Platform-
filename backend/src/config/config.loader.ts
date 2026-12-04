@@ -65,7 +65,7 @@ export function agentConfig() {
         : 'fixtures/agentic/llm-faults.json'),
     llmModel:
       process.env.GEMINI_MODEL ??
-      (typeof a.llmModel === 'string' ? a.llmModel : 'gemini-2.5-flash'),
+      (typeof a.llmModel === 'string' ? a.llmModel : 'gemini-flash-lite-latest'),
     llmApiKey: process.env.GEMINI_API_KEY?.trim() || undefined,
     llmTimeoutMs: num(a.llmTimeoutMs, 4000),
     llmBreakerFailures: num(a.llmBreakerFailures, 2),
@@ -325,43 +325,5 @@ export function attributionConfig() {
       'alertStorm.windowSeconds',
     ),
     journeys,
-  };
-}
-
-/** Phase 7: agent budget, limits and injection patterns. */
-export function agentConfig() {
-  const v = document(
-    process.env.AGENT_CONFIG_PATH ?? 'config/agent.config.yaml',
-  );
-  const nums = [
-    'maxSteps',
-    'maxToolCalls',
-    'maxTokens',
-    'maxWallMs',
-    'maxWritesPerHour',
-    'repeatLimit',
-    'maxRejections',
-  ] as const;
-  for (const k of nums)
-    if (typeof v[k] !== 'number' || !(v[k] > 0))
-      throw new Error(`agent config: ${k} must be a positive number`);
-  if (
-    !Array.isArray(v.injectionPatterns) ||
-    !v.injectionPatterns.every((p: unknown) => typeof p === 'string')
-  )
-    throw new Error(
-      'agent config: injectionPatterns must be a list of strings',
-    );
-  return {
-    maxSteps: v.maxSteps as number,
-    maxToolCalls: v.maxToolCalls as number,
-    maxTokens: v.maxTokens as number,
-    maxWallMs: v.maxWallMs as number,
-    maxWritesPerHour: v.maxWritesPerHour as number,
-    repeatLimit: v.repeatLimit as number,
-    maxRejections: v.maxRejections as number,
-    injectionPatterns: (v.injectionPatterns as string[]).map(
-      (p) => new RegExp(p, 'i'),
-    ),
   };
 }

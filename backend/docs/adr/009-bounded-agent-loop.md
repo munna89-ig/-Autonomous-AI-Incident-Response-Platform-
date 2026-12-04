@@ -1,31 +1,21 @@
-# 009. Bounded agent loop with code-enforced guardrails
-
-## Context
-
-R12 asks for an agent that reasons over evidence. That agent must not be able to resolve incidents, invent evidence or act outside policy, even when a prompt injection or a faulty model tells it to. ADR 003 fixed the principle: limits are enforced outside the model.
+# 009. Bounded Agentic AI Loop, 5 Code-Enforced Guardrails & Gemini Circuit-Breaker Adapter
 
 ## Decision
+Implement Phase 7 inside the pure hexagonal core (`src/domain/agent/{guardrails,loop,learn}.ts` and `src/domain/use-cases/agent.ts`) with zero imports of web frameworks, HTTP clients, or LLM SDKs.
 
-- **The loop proposes and never decides.** `runAgentLoop` runs Observe → Plan → Act (one allowlisted tool call) → Reflect. It returns a proposal, which a human confirms through the normal commands. Its only state effect is to escalate when the budget stops it.
-- **Five layers check every turn:**
-  - input: untrusted text is wrapped as data, and instruction-like text is flagged as evidence;
-  - tool: allowlist, exact schema, least privilege, dry-run plus an idempotency key for writes;
-  - output: strict JSON, cited IDs resolved through the evidence store, no probabilities;
-  - policy: the safety chain overrides the model, and the model has no autonomy control;
-  - budget: steps, calls, tokens, wall clock, rejections, writes per hour, repeated plans.
-
-  Each rejection names its layer and guard, and the rejection is fed back to the next turn.
-- **Trajectory.** Each step is an `agent.step` event: input digest, model, summary, tool, args, result, guardrail decisions, reflection, duration and tokens. Runs are idempotent per request key.
-- **Kill switch.** It is an event in the `agent/control` stream, read at the top of every step, so it halts the agent within one step and is audited.
-- **Strategy pattern behind the Reasoning port:**
-  - `rules`, which is deterministic;
-  - `llm`, which is Claude via the Anthropic SDK;
-  - `fault`, which replays `fixtures/agentic/llm-faults.json`.
-
-  Switching is a config value only. When the LLM fails, the loop falls back to `rules` and records the fallback.
-
-## Consequences
-
-- Scenarios Q and R are deterministic tests. The same incident can be re-run with another adapter by changing only `REASONING_ADAPTER`.
-- The agent can never apply a change. `open_revert_pr` is a dry-run preview, and execution stays with the safety chain, the saga and a human.
-- Budget limits live in `config/agent.config.yaml`. They are tuned so that Scenario R's five repeated plans hit the repeat limit before the rejection limit.
+1. **Bounded Loop & Allowlisted Tools**: The agent runs `Observe → Plan → Act → Reflect` strictly through 7 allowlisted tools (`query_metrics`, `query_logs`, `get_trace`, `list_changes`, `propose_attribution`, `propose_plan`, `open_revert_pr` dry-run). It never mutates incident state directly. Every step is persisted to `AuditStore` (`agent/<runId>`) with input digest, reasoning summary, tool, args, result, guardrail decisions, duration, and token count for full step-by-step replay.
+2. **5 Code-Enforced Guardrail Layers (outside the LLM)**:
+   - *Input*: treats logs, commits, PR text, and span attributes as untrusted data; detects and quarantines prompt injection as audit evidence (Scenario Q).
+   - *Tool*: strict allowlist, argument schema validation, no shell/raw cluster writes, `dryRun: true` + `idempotencyKey` on writes.
+   - *Output*: strict JSON schema parsing (ACL), verifies every cited evidence ID exists in store, forbids invented probabilities.
+   - *Policy*: Safety Chain overrides the model; model can never raise autonomy level or act under Kill Switch / `L0`.
+   - *Budget*: caps steps, tool calls, tokens, wall-clock time, actions/hour, and stops repeated identical plan loops (Scenario R).
+3. **Config-Swappable Reasoning Port**: `src/reasoning.module.ts` resolves `TOKENS.reasoning` purely from `config/adapters.config.yaml` (`reasoning: rules | llm | fault`, overridden by `REASONING_ADAPTER`):
+   - `llm`: Gemini REST adapter (`gemini-flash-lite-latest` via `GEMINI_API_KEY`) wrapped in **Circuit Breaker, Bulkhead, Retry Budget, and Timeout**, falling back cleanly to Deterministic Rules on outage/missing key without blocking other adapters.
+   - `rules`: Deterministic zero-LLM rules adapter that also visibly reuses prior operator corrections.
+   - `fault`: Replays `fixtures/agentic/llm-faults.json` (Scenario R).
+4. **Human Checkpoints & Learning (R14)**:
+   - Global **Kill Switch** (`POST /agent/kill-switch`) halts any running agent within 1 step and drops all open incidents to `L0`.
+   - **Approval Timeout** (`POST /agent/approval-timeout/:incidentId`) escalates expired approvals and never auto-approves.
+   - **Plan Edit** (`POST /agent/plan-edit/:incidentId`) updates a proposed step and requires fresh human approval.
+   - **Learn**: persists calibration metrics (attribution precision, correct-abstention rate, evidence-path validity), Post-Incident Reviews (`GET /agent/learn/pir/:incidentId`), and operator corrections (`POST /agent/learn/corrections`) reused visibly in later runs.

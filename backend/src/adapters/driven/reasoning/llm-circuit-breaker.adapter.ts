@@ -52,7 +52,7 @@ export class LlmCircuitBreakerReasoningAdapter implements Reasoning {
 
   constructor(opts: LlmAdapterOptions = {}) {
     this.apiKey = opts.apiKey;
-    this.model = opts.model ?? 'gemini-2.5-flash';
+    this.model = opts.model ?? 'gemini-flash-lite-latest';
     this.endpoint = opts.endpoint;
     this.timeoutMs = opts.timeoutMs ?? 12_000;
     this.failureThreshold = opts.failureThreshold ?? 2;

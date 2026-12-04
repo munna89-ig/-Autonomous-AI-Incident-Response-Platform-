@@ -11,6 +11,8 @@ import {
 import { runBoundedAgentLoop } from '../../../src/domain/agent/loop.js';
 import {
   buildIncidentPir,
+  editIncidentPlan,
+  enforceApprovalTimeout,
   getCalibrationReport,
   getKillSwitchState,
   readAgentTrajectory,
@@ -18,7 +20,11 @@ import {
   runAgentAndPersist,
   setKillSwitch,
 } from '../../../src/domain/use-cases/agent.js';
-import { incidentStream } from '../../../src/domain/incident/incident.js';
+import {
+  ev,
+  incidentStream,
+  project,
+} from '../../../src/domain/incident/incident.js';
 import { DeterministicRulesReasoningAdapter } from '../../../src/adapters/driven/reasoning/deterministic-rules.adapter.js';
 import { FaultReasoningAdapter } from '../../../src/adapters/driven/reasoning/fault.adapter.js';
 import { MemoryStore } from '../../support/memory-store.js';
@@ -358,5 +364,94 @@ describe('Phase 7 — Scenarios Q, R, Kill Switch & Learning (R14–R16)', () =>
     expect(pir!.incidentId).toBe(incId);
     expect(pir!.appliedCorrections).toHaveLength(1);
     expect(pir!.appliedCorrections[0].id).toBe(correction.id);
+  });
+
+  it('Kill Switch drops all open incidents to L0; Approval Timeout escalates (never auto-approves); Plan Edit updates plan step', async () => {
+    const store = new MemoryStore();
+    const t0 = Date.parse('2026-12-03T02:00:00+06:00');
+    let nowMs = t0;
+    const clock: Clock = { now: () => new Date(nowMs) };
+    const incId = 'INC-aabbccddeeff';
+    const platform = { name: 'cha-bagan-ops', role: 'platform' as const };
+
+    await store.append({
+      stream: incidentStream(incId),
+      expectedVersion: 0,
+      key: 'seed-open-1',
+      fingerprint: 'seed-open-1',
+      events: [
+        ev.detected({
+          incidentId: incId,
+          fixtureStream: 'fixture/simulated/scenario-A',
+          service: 'payments-api',
+          severity: 'SEV-1',
+          autonomy: 'L2',
+          detectedAt: new Date(t0).toISOString(),
+          incidentClock: t0,
+          actor: { name: 'sre', role: 'SRE' },
+        }),
+        ev.transitioned('DETECTED', 'ATTRIBUTING', 'start', platform),
+        ev.transitioned('ATTRIBUTING', 'ATTRIBUTED', 'found cause', platform),
+        ev.transitioned('ATTRIBUTED', 'PLANNING', 'plan', platform),
+        ev.plan(
+          [
+            {
+              step: 1,
+              level: 'roll-back',
+              mechanism: 'git-revert-pr',
+              title: 'Original revert PR title',
+              target: 'DestinationRule/ledger-service',
+              touches: 'DestinationRule/ledger-service',
+              idempotencyClass: 'idempotent',
+              reversibility: 'reversible',
+              blastRadius: 'low',
+              idempotencyKey: 'rev-key-1',
+              precondition: 'synced',
+              recommended: true,
+            },
+          ],
+          { now: t0, writes: [], apps: [], windows: [] },
+        ),
+        ev.transitioned('PLANNING', 'AWAITING_APPROVAL', 'needs approval', platform),
+      ],
+      messages: [],
+      result: { ok: true },
+    });
+
+    // 1. Plan Edit checkpoint updates step title cleanly.
+    const edited = await editIncidentPlan(store, clock, {
+      incidentId: incId,
+      step: 1,
+      title: 'Edited scoped revert PR title',
+      actor: 'sre-lead',
+      role: 'SRE',
+    });
+    expect(edited.editedStep).toBe(1);
+    const afterEdit = project(incId, await store.read(incidentStream(incId)))!;
+    expect(afterEdit.plan[0].title).toBe('Edited scoped revert PR title');
+    expect(afterEdit.decisions.plan?.value).toBe('edited');
+
+    // 2. Kill Switch drops open incident autonomy from L2 -> L0.
+    const ks = await setKillSwitch(store, clock, {
+      active: true,
+      actor: 'platform-lead',
+      reason: 'Emergency global halt',
+      openIncidentIds: [incId],
+    });
+    expect(ks.droppedIncidentIds).toEqual([incId]);
+    const afterKs = project(incId, await store.read(incidentStream(incId)))!;
+    expect(afterKs.autonomy).toBe('L0');
+
+    // 3. Approval Timeout advances clock past 15m -> escalates, NEVER auto-approves.
+    nowMs = Date.now() + 20 * 60_000;
+    const timeoutRes = await enforceApprovalTimeout(store, clock, {
+      incidentId: incId,
+      timeoutMinutes: 15,
+    });
+    expect(timeoutRes.timedOut).toBe(true);
+    expect(timeoutRes.status).toBe('ESCALATED');
+    const afterTimeout = project(incId, await store.read(incidentStream(incId)))!;
+    expect(afterTimeout.status).toBe('ESCALATED');
+    expect(afterTimeout.escalation?.guard).toBe('human-approval-timeout');
   });
 });

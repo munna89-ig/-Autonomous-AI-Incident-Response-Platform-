@@ -5,7 +5,13 @@ import type {
   RecordedEvent,
 } from '../entities/audit-event.entity.js';
 import type { Evidence } from '../entities/observation.entity.js';
-import { fnv1a, incidentStream, project } from '../incident/incident.js';
+import {
+  ev,
+  fnv1a,
+  incidentStream,
+  project,
+  type Actor,
+} from '../incident/incident.js';
 import type { AuditStore } from '../ports/driven/audit-store.port.js';
 import type { Clock } from '../ports/driven/clock.port.js';
 import type { Reasoning } from '../ports/driven/reasoning.port.js';
@@ -38,6 +44,7 @@ export interface KillSwitchState {
   actor: string | null;
   reason: string | null;
   version: number;
+  droppedIncidentIds?: string[];
 }
 
 export async function getKillSwitchState(
@@ -76,6 +83,7 @@ export async function setKillSwitch(
     actor: string;
     reason: string;
     idempotencyKey?: string;
+    openIncidentIds?: readonly string[];
   },
 ): Promise<KillSwitchState> {
   const current = await getKillSwitchState(store);
@@ -83,12 +91,49 @@ export async function setKillSwitch(
   const key =
     input.idempotencyKey ??
     `ks-${input.active ? 'on' : 'off'}-${fnv1a(`${at}:${input.actor}:${current.version}`)}`;
+  const droppedIncidentIds: string[] = [];
+
+  // When Kill Switch engages, drop every open (non-RESOLVED) incident to L0 immediately.
+  if (input.active && input.openIncidentIds?.length) {
+    for (const incidentId of input.openIncidentIds) {
+      const stream = incidentStream(incidentId);
+      const history = await store.read(stream);
+      const view = project(incidentId, history);
+      if (!view || view.status === 'RESOLVED' || view.autonomy === 'L0') {
+        continue;
+      }
+      const dropEvent = ev.decision('autonomy', {
+        value: 'L0',
+        actor: input.actor,
+        role: 'platform',
+        at,
+        note: `Kill Switch engaged: ${input.reason}`,
+      });
+      await store.append({
+        stream,
+        expectedVersion: view.version,
+        key: `ks-drop-${key}-${incidentId}`,
+        fingerprint: fnv1a(`ks-drop:${incidentId}:${at}`),
+        events: [dropEvent],
+        messages: [
+          {
+            type: 'incident.autonomy_dropped_l0',
+            payload: { incidentId, reason: input.reason, actor: input.actor },
+          },
+        ],
+        result: { incidentId, autonomy: 'L0' },
+      });
+      droppedIncidentIds.push(incidentId);
+    }
+  }
+
   const payload: Fields = {
     active: input.active,
     actor: input.actor,
     reason: input.reason,
     at,
     effectiveAutonomy: input.active ? 'L0' : 'L1',
+    droppedIncidentIds,
   };
   const eventType = input.active
     ? 'kill_switch.engaged'
@@ -108,6 +153,160 @@ export async function setKillSwitch(
     actor: input.actor,
     reason: input.reason,
     version: current.version + 1,
+    droppedIncidentIds,
+  };
+}
+
+/** Approval timeout: escalates an incident waiting too long in AWAITING_APPROVAL; NEVER auto-approves. */
+export async function enforceApprovalTimeout(
+  store: AuditStore,
+  clock: Clock,
+  input: { incidentId: string; timeoutMinutes: number },
+): Promise<{
+  incidentId: string;
+  timedOut: boolean;
+  status: string;
+  waitedMinutes: number;
+}> {
+  const stream = incidentStream(input.incidentId);
+  const history = await store.read(stream);
+  const view = project(input.incidentId, history);
+  if (!view) {
+    throw new Error(`Incident ${input.incidentId} not found`);
+  }
+  if (view.status !== 'AWAITING_APPROVAL') {
+    return {
+      incidentId: input.incidentId,
+      timedOut: false,
+      status: view.status,
+      waitedMinutes: 0,
+    };
+  }
+  const entered = [...history]
+    .reverse()
+    .find(
+      (e) =>
+        e.type === 'incident.transitioned' &&
+        e.payload.to === 'AWAITING_APPROVAL',
+    );
+  const enteredMs =
+    entered?.recordedAt instanceof Date
+      ? entered.recordedAt.getTime()
+      : view.incidentClock;
+  const nowMs = clock.now().getTime();
+  const waitedMinutes = Math.max(0, (nowMs - enteredMs) / 60_000);
+  if (waitedMinutes < input.timeoutMinutes) {
+    return {
+      incidentId: input.incidentId,
+      timedOut: false,
+      status: view.status,
+      waitedMinutes: Number(waitedMinutes.toFixed(2)),
+    };
+  }
+  const reason = `Approval timeout exceeded (${Math.floor(waitedMinutes)}m >= ${input.timeoutMinutes}m); escalated without auto-approval`;
+  const platform: Actor = { name: 'cha-bagan-ops', role: 'platform' };
+  await store.append({
+    stream,
+    expectedVersion: view.version,
+    key: `approval-timeout-${input.incidentId}-${view.version}`,
+    fingerprint: fnv1a(`timeout:${input.incidentId}:${view.version}`),
+    events: [
+      ev.escalated(reason, [], 'human-approval-timeout'),
+      ev.transitioned('AWAITING_APPROVAL', 'ESCALATED', reason, platform),
+    ],
+    messages: [
+      {
+        type: 'incident.approval_timeout_escalated',
+        payload: { incidentId: input.incidentId, reason },
+      },
+    ],
+    result: { incidentId: input.incidentId, status: 'ESCALATED', reason },
+  });
+  return {
+    incidentId: input.incidentId,
+    timedOut: true,
+    status: 'ESCALATED',
+    waitedMinutes: Number(waitedMinutes.toFixed(2)),
+  };
+}
+
+/** Human checkpoint: edit a proposed recovery plan step and require fresh human approval. */
+export async function editIncidentPlan(
+  store: AuditStore,
+  clock: Clock,
+  input: {
+    incidentId: string;
+    step: number;
+    title?: string;
+    target?: string;
+    actor: string;
+    role: string;
+  },
+): Promise<{ incidentId: string; editedStep: number; planCount: number }> {
+  const stream = incidentStream(input.incidentId);
+  const history = await store.read(stream);
+  const view = project(input.incidentId, history);
+  if (!view || !view.facts) {
+    throw new Error(`Incident ${input.incidentId} not found or has no plan`);
+  }
+  if (
+    view.status !== 'AWAITING_APPROVAL' &&
+    view.status !== 'PLANNING' &&
+    view.status !== 'NEEDS_REVIEW'
+  ) {
+    throw new Error(
+      `Cannot edit plan while incident is in status ${view.status}`,
+    );
+  }
+  const targetIdx = view.plan.findIndex((p) => p.step === input.step);
+  if (targetIdx === -1) {
+    throw new Error(`Plan step ${input.step} not found`);
+  }
+  const updatedPlan = view.plan.map((p, idx) =>
+    idx === targetIdx
+      ? {
+          ...p,
+          ...(input.title ? { title: input.title } : {}),
+          ...(input.target ? { target: input.target } : {}),
+        }
+      : p,
+  );
+  const at = clock.now().toISOString();
+  await store.append({
+    stream,
+    expectedVersion: view.version,
+    key: `plan-edit-${input.incidentId}-${view.version}-${input.step}`,
+    fingerprint: fnv1a(JSON.stringify({ step: input.step, title: input.title, target: input.target })),
+    events: [
+      ev.plan(updatedPlan, view.facts),
+      ev.decision('plan', {
+        value: 'edited',
+        actor: input.actor,
+        role: input.role,
+        at,
+        note: `Edited step ${input.step}`,
+      }),
+    ],
+    messages: [
+      {
+        type: 'plan.edited',
+        payload: {
+          incidentId: input.incidentId,
+          step: input.step,
+          actor: input.actor,
+        },
+      },
+    ],
+    result: {
+      incidentId: input.incidentId,
+      editedStep: input.step,
+      planCount: updatedPlan.length,
+    },
+  });
+  return {
+    incidentId: input.incidentId,
+    editedStep: input.step,
+    planCount: updatedPlan.length,
   };
 }
 
