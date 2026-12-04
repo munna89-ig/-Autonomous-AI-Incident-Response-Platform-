@@ -218,6 +218,8 @@ export function LiquidGlassLogin() {
             }`}
           />
           <input
+            // Browser extensions (temp-mail, password managers) inject attributes before hydration.
+            suppressHydrationWarning
             id="login-email"
             type="email"
             autoComplete="email"
@@ -240,6 +242,8 @@ export function LiquidGlassLogin() {
             }`}
           />
           <input
+            // Browser extensions (temp-mail, password managers) inject attributes before hydration.
+            suppressHydrationWarning
             id="login-password"
             type={showPassword ? "text" : "password"}
             autoComplete="current-password"
@@ -278,6 +282,8 @@ export function LiquidGlassLogin() {
             }`}
           >
             <input
+              // Browser extensions (temp-mail, password managers) inject attributes before hydration.
+              suppressHydrationWarning
               type="checkbox"
               checked={remember}
               onChange={(e) => setRemember(e.target.checked)}

@@ -204,6 +204,8 @@ export function LiquidGlassForgotPassword() {
               }`}
             />
             <input
+              // Browser extensions (temp-mail, password managers) inject attributes before hydration.
+              suppressHydrationWarning
               id="forgot-email"
               type="email"
               autoComplete="email"

@@ -251,6 +251,8 @@ export function LiquidGlassSignup() {
               }`}
             />
             <input
+              // Browser extensions (temp-mail, password managers) inject attributes before hydration.
+              suppressHydrationWarning
               id="signup-fullname"
               type="text"
               autoComplete="name"
@@ -283,6 +285,8 @@ export function LiquidGlassSignup() {
               }`}
             />
             <input
+              // Browser extensions (temp-mail, password managers) inject attributes before hydration.
+              suppressHydrationWarning
               id="signup-email"
               type="email"
               autoComplete="email"
@@ -432,6 +436,8 @@ export function LiquidGlassSignup() {
               }`}
             />
             <input
+              // Browser extensions (temp-mail, password managers) inject attributes before hydration.
+              suppressHydrationWarning
               id="signup-password"
               type={showPassword ? "text" : "password"}
               autoComplete="new-password"
@@ -483,6 +489,8 @@ export function LiquidGlassSignup() {
               }`}
             />
             <input
+              // Browser extensions (temp-mail, password managers) inject attributes before hydration.
+              suppressHydrationWarning
               id="signup-confirm-password"
               type={showConfirmPassword ? "text" : "password"}
               autoComplete="new-password"
@@ -577,6 +585,8 @@ export function LiquidGlassSignup() {
                   }`}
                 />
                 <input
+                  // Browser extensions (temp-mail, password managers) inject attributes before hydration.
+                  suppressHydrationWarning
                   id="signup-avatar"
                   type="url"
                   value={avatarUrl}
@@ -600,6 +610,8 @@ export function LiquidGlassSignup() {
           }`}
         >
           <input
+            // Browser extensions (temp-mail, password managers) inject attributes before hydration.
+            suppressHydrationWarning
             type="checkbox"
             checked={remember}
             onChange={(e) => setRemember(e.target.checked)}

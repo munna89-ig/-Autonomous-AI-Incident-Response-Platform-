@@ -247,6 +247,8 @@ export function LiquidGlassResetPassword() {
                 }`}
               />
               <input
+                // Browser extensions (temp-mail, password managers) inject attributes before hydration.
+                suppressHydrationWarning
                 id="reset-password"
                 type={showPassword ? "text" : "password"}
                 autoComplete="new-password"
@@ -297,6 +299,8 @@ export function LiquidGlassResetPassword() {
                 }`}
               />
               <input
+                // Browser extensions (temp-mail, password managers) inject attributes before hydration.
+                suppressHydrationWarning
                 id="reset-confirm-password"
                 type={showConfirmPassword ? "text" : "password"}
                 autoComplete="new-password"
