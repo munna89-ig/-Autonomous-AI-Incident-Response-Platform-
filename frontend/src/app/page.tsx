@@ -1,5 +1,5 @@
-import { OperatorDashboard } from "@/components/OperatorDashboard";
+import { ConsoleGate } from "@/components/ConsoleGate";
 
 export default function Home() {
-  return <OperatorDashboard />;
+  return <ConsoleGate />;
 }

@@ -26,6 +26,7 @@ export interface LiveSloEvaluation {
 }
 
 export interface BackendHistoryEvent {
+  version?: number;
   seq?: number;
   type: string;
   recordedAt?: string;
