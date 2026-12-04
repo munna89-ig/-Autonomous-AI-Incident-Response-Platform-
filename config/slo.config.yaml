@@ -1,0 +1,20 @@
+windowDays: 30
+measurementPoint: gateway-edge
+exclusions:
+  activeCanary: true
+  localRateLimit: true
+  retries: true
+tiers:
+  - { longMinutes: 60, shortMinutes: 5, threshold: 14.4 }
+  - { longMinutes: 360, shortMinutes: 30, threshold: 6 }
+  - { longMinutes: 1440, shortMinutes: 120, threshold: 3 }
+  - { longMinutes: 4320, shortMinutes: 360, threshold: 1 }
+services:
+  gateway-edge: 0.999
+  payments-api: 0.999
+  ledger-service: 0.999
+  kyc-service: 0.999
+  fx-rates-service: 0.999
+  fx-rates-cache: 0.999
+  settlement-service: 0.999
+  notification-service: 0.999

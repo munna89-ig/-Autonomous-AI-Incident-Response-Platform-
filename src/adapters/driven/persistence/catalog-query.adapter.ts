@@ -1,0 +1,42 @@
+import type { DataSource } from 'typeorm';
+import type { CatalogQuery } from '../../../domain/ports/driven/catalog-query.port.js';
+import type { Fields } from '../../../domain/entities/audit-event.entity.js';
+export class PostgresCatalog implements CatalogQuery {
+  constructor(private readonly db: DataSource) {}
+  services(): ReturnType<CatalogQuery['services']> {
+    return this.db.query(
+      'SELECT s.*, p.initial_target, p.target_override FROM cha_bagan_ops.services s JOIN cha_bagan_ops.service_slos p ON s.id=p.service ORDER BY s.id',
+    );
+  }
+  async setTarget(service: string, target: number) {
+    const [, count] = await this.db.query(
+      'UPDATE cha_bagan_ops.service_slos SET target_override=$2 WHERE service=$1 RETURNING service',
+      [service, target],
+    );
+    return count > 0;
+  }
+  observations(
+    stream: string | undefined,
+    limit: number,
+    offset: number,
+  ): Promise<Fields[]> {
+    return this.db.query(
+      'SELECT stream, observation FROM cha_bagan_ops.observations WHERE ($1::text IS NULL OR stream=$1) ORDER BY stream, version, position LIMIT $2 OFFSET $3',
+      [stream ?? null, limit, offset],
+    );
+  }
+  revisions(limit: number, offset: number): Promise<Fields[]> {
+    return this.db.query(
+      `SELECT e.stream, r.revision FROM cha_bagan_ops.events e
+      CROSS JOIN LATERAL jsonb_array_elements(e.payload->'evidence'->'config_revisions') WITH ORDINALITY r(revision, position)
+      WHERE e.type='fixture.loaded' ORDER BY e.stream,e.version,r.position LIMIT $1 OFFSET $2`,
+      [limit, offset],
+    );
+  }
+  async ready() {
+    const [row] = await this.db.query(
+      "SELECT EXISTS (SELECT 1 FROM cha_bagan_ops.worker_heartbeat WHERE last_seen > now() - interval '15 seconds') AS ready",
+    );
+    return row.ready === true;
+  }
+}

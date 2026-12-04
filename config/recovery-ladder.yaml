@@ -1,0 +1,5 @@
+levels: [retry, refresh, circuit-break, fall-back, roll-back, quarantine, escalate]
+emergencyCommitPattern: 'EMERGENCY-'
+humanRecencyMinutes: 30
+defaultAutonomy: L0
+requireHumanClosure: true

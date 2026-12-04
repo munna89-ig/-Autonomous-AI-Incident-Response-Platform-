@@ -1,0 +1,11 @@
+telemetry: fixture
+changeEvents: fixture
+reasoning: rules
+remediation: simulated
+persistence: typeorm
+notifications: in-app
+fixtureDirectory: fixtures
+endpoints:
+  prometheus: http://prometheus:9090
+  loki: http://loki:3100
+  tempo: http://tempo:3200
