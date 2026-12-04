@@ -71,6 +71,22 @@ export interface LiveIncident {
   escalation: { guard?: string; reason?: string; evidence?: string[] } | null;
   dispatched: unknown[];
   recoveryVerified: boolean;
+  applied: Record<string, { step: number; mechanism: string; outcome: string }>;
+  replays: number;
+  saga: { name: string; status: string; detail: Record<string, unknown> }[];
+  prediction: { at?: string; reason?: string } | null;
+  verification: {
+    verdict?: string;
+    causeRemoved?: { value: boolean; reason: string };
+    symptomResolved?: { value: boolean; reason: string };
+    hold?: { satisfied: boolean; reason: string };
+    retryStorm?: { detected: boolean; reason: string };
+    budget?: { consumedFraction?: number | null; consumedBadRequests?: number };
+  } | null;
+  budget: {
+    consumedFraction?: number | null;
+    consumedBadRequests?: number;
+  } | null;
   timeline: { version: number; at?: string; type: string; summary: string }[];
 }
 
@@ -199,3 +215,15 @@ export const setIncidentAutonomy = (
 
 export const getAttribution = (stream: string) =>
   call<unknown>("GET", `/attribution?stream=${encodeURIComponent(stream)}`);
+
+export const executeIncidentAction = (
+  id: string,
+  op: Operator,
+  key = newKey("exec"),
+) => command(id, "execute", {}, op, key);
+export const verifyIncident = (
+  id: string,
+  stream: string,
+  op: Operator,
+  key = newKey("verify"),
+) => command(id, "verify", { stream }, op, key);

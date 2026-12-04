@@ -7,6 +7,8 @@ import {
   decideAttribution,
   decidePlan,
   escalateIncident,
+  executeIncidentAction,
+  verifyIncident,
   getIncident,
   openIncident,
   type ApiResult,
@@ -21,6 +23,8 @@ const DEMOS = [
   { code: "E", label: "E · crashing pod (quarantine)" },
   { code: "F", label: "F · human emergency edit 22 min ago" },
   { code: "G", label: "G · Argo CD vs auto-tuner contention" },
+  { code: "H", label: "H · remediation fails (Phase 6)" },
+  { code: "M", label: "M · metastable retry storm (Phase 6)" },
   { code: "L", label: "L · dependency outage" },
   { code: "P", label: "P · ambiguous → NEEDS_REVIEW" },
 ];
@@ -65,6 +69,13 @@ export function LiveIncidentPanel({ role, autonomy, backendLive }: Props) {
     { label: string; status: number; body: unknown }[]
   >([]);
   const [lastPlanKey, setLastPlanKey] = useState<string | null>(null);
+  const [lastExecKey, setLastExecKey] = useState<string | null>(null);
+  const [after, setAfter] = useState("A-after");
+
+  async function verifyWith(id: string, code: string) {
+    const loaded = await loadFixturePath(`simulated/demo-${code}.json`);
+    return verifyIncident(id, loaded.stream, op);
+  }
 
   const op = { role, name: `ui.${role.toLowerCase().replace(/\s+/g, "-")}` };
   const log = (label: string, r: ApiResult<unknown>) =>
@@ -366,6 +377,141 @@ export function LiveIncidentPanel({ role, autonomy, backendLive }: Props) {
                 >
                   Close incident
                 </button>
+              </div>
+
+              <div className="space-y-2 rounded border border-sky-700/40 bg-sky-950/20 p-2">
+                <div className="font-mono text-[11px] text-sky-300">
+                  Phase 6 · GitOps saga & verification
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    className="rounded bg-sky-700 px-2 py-1 text-white disabled:opacity-40"
+                    disabled={busy}
+                    title="Runs the dispatched action; the worker may already have"
+                    onClick={() => {
+                      const key = `exec-${incident.id}-${Date.now().toString(36)}`;
+                      setLastExecKey(key);
+                      void run("execute action", () =>
+                        executeIncidentAction(incident.id, op, key),
+                      );
+                    }}
+                  >
+                    Execute
+                  </button>
+                  <button
+                    className="rounded border border-zinc-600 px-2 py-1 disabled:opacity-40"
+                    disabled={busy || !lastExecKey}
+                    title="Same Idempotency-Key: one effect, action_replayed recorded"
+                    onClick={() =>
+                      lastExecKey &&
+                      void run("replay execute (same key)", () =>
+                        executeIncidentAction(incident.id, op, lastExecKey),
+                      )
+                    }
+                  >
+                    Replay execute
+                  </button>
+                  <select
+                    className="rounded border border-zinc-700 bg-zinc-950 px-2 py-1 font-mono text-xs"
+                    value={after}
+                    onChange={(e) => setAfter(e.target.value)}
+                  >
+                    <option value="A-after">after: healthy</option>
+                    <option value="H-after">after: outage (H)</option>
+                    <option value="M-after">after: retry storm (M)</option>
+                    <option value="M-after-shed">
+                      after: shed drained (M)
+                    </option>
+                  </select>
+                  <button
+                    className="rounded bg-sky-800 px-2 py-1 text-white disabled:opacity-40"
+                    disabled={busy}
+                    onClick={() =>
+                      void run(`verify with demo-${after}`, () =>
+                        verifyWith(incident.id, after),
+                      )
+                    }
+                  >
+                    Verify
+                  </button>
+                </div>
+                {incident.saga?.length > 0 && (
+                  <ol className="space-y-0.5 font-mono text-[10px]">
+                    {incident.saga.map((st, i) => (
+                      <li
+                        key={i}
+                        className={
+                          st.status === "failed"
+                            ? "text-rose-300"
+                            : st.status === "compensated"
+                              ? "text-amber-300"
+                              : "text-emerald-300"
+                        }
+                      >
+                        {st.status === "compensated" ? "↩ " : "→ "}
+                        {st.name}: {st.status}
+                        {typeof st.detail.url === "string"
+                          ? ` (${st.detail.url})`
+                          : ""}
+                        {typeof st.detail.reason === "string"
+                          ? ` — ${st.detail.reason}`
+                          : ""}
+                      </li>
+                    ))}
+                  </ol>
+                )}
+                {incident.prediction && (
+                  <div className="text-[11px] text-amber-300">
+                    Regression predicted: {incident.prediction.reason}
+                  </div>
+                )}
+                {incident.verification && (
+                  <div className="space-y-0.5 text-[11px]">
+                    <div>
+                      verdict <b>{incident.verification.verdict}</b>
+                      {incident.replays
+                        ? ` · action_replayed ×${incident.replays}`
+                        : ""}
+                    </div>
+                    <div
+                      className={
+                        incident.verification.causeRemoved?.value
+                          ? "text-emerald-300"
+                          : "text-rose-300"
+                      }
+                    >
+                      cause_removed=
+                      {String(incident.verification.causeRemoved?.value)} —{" "}
+                      {incident.verification.causeRemoved?.reason}
+                    </div>
+                    <div
+                      className={
+                        incident.verification.symptomResolved?.value
+                          ? "text-emerald-300"
+                          : "text-rose-300"
+                      }
+                    >
+                      symptom_resolved=
+                      {String(incident.verification.symptomResolved?.value)} —{" "}
+                      {incident.verification.symptomResolved?.reason}
+                    </div>
+                    <div className="text-zinc-400">
+                      hold: {incident.verification.hold?.reason}
+                    </div>
+                    {incident.verification.retryStorm?.detected && (
+                      <div className="text-amber-300">
+                        {incident.verification.retryStorm.reason}
+                      </div>
+                    )}
+                  </div>
+                )}
+                {incident.budget && (
+                  <div className="text-[11px] text-zinc-300">
+                    Closed · error budget consumed:{" "}
+                    {((incident.budget.consumedFraction ?? 0) * 100).toFixed(2)}
+                    % ({incident.budget.consumedBadRequests} bad requests)
+                  </div>
+                )}
               </div>
             </div>
           </div>

@@ -213,6 +213,28 @@ Each request is validated in this order:
 
 Tests: `test/unit/incident/phase5.spec.ts` covers the lifecycle, ladder, every guard, Scenarios F and G, the validation order and idempotent replay. Decision record: [ADR 007](docs/adr/007-safety-chain-and-lifecycle.md).
 
+## Phase 6: Remediate, GitOps saga and verify (R5, R6, R11, R12)
+
+| HTTP route | Behavior |
+| --- | --- |
+| `POST /incidents/:id/execute` | Runs the dispatched action. A revert runs as a saga: PR → CI + approval → suspend auto-sync → merge + sync → resume. Replays return the original 200 and record `action.replayed`. Roles: SRE, Platform |
+| `POST /incidents/:id/verify` | `{"stream":"<post-action telemetry stream>"}`. Records `cause_removed` and `symptom_resolved` separately (SLO evaluator, hold in `config/recovery-ladder.yaml`) |
+| `POST /incidents/:id/closure` | Human-only. 409 until `recovery_verified`. Records total error budget consumed |
+
+The worker's `RemediationPoller` executes dispatched actions on its own. Turn it off with `REMEDIATION_WORKER=off`.
+
+When a step fails, the completed steps are undone in reverse: re-apply the previous revision, re-enable auto-sync, close the PR. The incident then escalates, with no retry.
+
+Verification outcomes:
+
+- **Scenario H:** the edge is fully down after the revert. The previous revision is re-applied and the incident escalates with the evidence bundle.
+- **Scenario M:** the cause is removed but a retry storm keeps the overload going. A held load-shed step is proposed once. If the storm persists after shedding, the incident escalates.
+- **Flux:** verification must hold past the next reconcile. A re-applied attributed value means `cause_removed=false`.
+
+The Git host and controller are simulated: outcomes come from the `remediation_sim` block in the fixture.
+
+Tests are in `test/unit/incident/phase6.spec.ts`. The demo steps are in [docs/judge-demo.md](docs/judge-demo.md) and the design record is [ADR 008](docs/adr/008-gitops-saga-and-verification.md).
+
 ## Architecture
 
 Domain entities, symbols, ports and fixture use cases live under `src/domain/`. Nest binds the ports in the composition root. Driving adapters expose HTTP, CLI and worker entry points. Driven adapters own fixture decoding and PostgreSQL access. TypeORM migrations and seeds implement the persistence role labeled Prisma in the planning tree. See [C4 diagrams](docs/c4-architecture.md), [architecture decisions](docs/adr/) and [the phase map](docs/phase-map.md).

@@ -1,6 +1,6 @@
-# Judge demo (Phases 4 and 5)
+# Judge demo (Phases 4, 5 and 6)
 
-The demo drives a running API through attribution, the recovery ladder, the 8-guard safety chain, the incident lifecycle and the command API's validation order. It ends with a PASS/FAIL checklist (25 checks) and exits non-zero if any check fails.
+The demo drives a running API through attribution, the recovery ladder, the 8-guard safety chain, the incident lifecycle and the command API's validation order. It also covers the Phase 6 GitOps saga, verification and closure. It ends with a PASS/FAIL checklist (34 checks) and exits non-zero if any check fails.
 
 The scenarios are **simulated** from the blueprint descriptions, not the official fixture pack.
 
@@ -9,7 +9,7 @@ The scenarios are **simulated** from the blueprint descriptions, not the officia
 ```sh
 cd backend
 npm ci
-npm run sample:scenarios      # writes fixtures/simulated/demo-{A,E,F,G,J,L,P}.json
+npm run sample:scenarios      # writes fixtures/simulated/demo-*.json (incidents A,E,F,G,H,J,L,M,P + post-action telemetry)
 ```
 
 ## 2. Start the backend
@@ -56,6 +56,18 @@ Then, on incident F, the validation order:
 4. Manager approving → 403 `FORBIDDEN`; second approval → 409 `APPROVAL_CONFLICT`; same key, different body → 409 `IDEMPOTENCY_CONFLICT`
 5. closing without `recovery_verified`, or an invalid transition → 409 `STATE_CONFLICT` with the allowed transitions
 
+Phase 6 (after the table above):
+
+| Step | Expected outcome |
+| --- | --- |
+| A: approve → execute twice with the same key | Saga: revert PR → CI + approval → sync. **One effect, two audit records** (`action.applied` + `action.replayed`), original 200 returned |
+| A: close before verifying | 409 `STATE_CONFLICT`, `precondition: recovery_verified` |
+| A: verify with `demo-A-after` | `cause_removed=true`, `symptom_resolved=true`, hold satisfied → human closes → RESOLVED with total error budget consumed |
+| H: verify with `demo-H-after` (edge fully down) | Previous revision re-applied (compensation), ESCALATED with evidence; re-executing only replays |
+| M: verify with `demo-M-after` (retry storm) | `cause_removed=true`, `symptom_resolved=false`, retry storm detected → **held** load-shed step awaiting approval, no loop |
+
+The worker (`npm run worker`, or in Compose) may execute a dispatched action before the demo does; the checks accept that, since there is still exactly one effect.
+
 ## 4. Operator UI
 
 ```sh
@@ -71,6 +83,8 @@ Open http://localhost:3000 (Next picks another port if 3000 is taken). The top p
 3. Press **Close incident**: 409 `STATE_CONFLICT`.
 4. Switch the role in the top bar to **Manager** and press **Approve plan**: 403. Switch back to **SRE** and approve: EXECUTING.
 5. Press **Replay approval**: 200 with `replayed: true`, and the timeline gains no new events.
+6. Phase 6 box: pick scenario A, approve, then press **Execute**. The saga steps appear. **Replay execute** shows `action_replayed`. Choose *after: healthy* and press **Verify**: both checks turn green. **Close incident** now gives RESOLVED and the error budget consumed.
+7. Try H with *after: outage (H)*: compensation, then ESCALATED. Try M with *after: retry storm (M)*: a held load-shed step that needs approval.
 
 Every response is shown verbatim, and the audit timeline is read from the event store. The panels below it keep the static scenario walkthrough for offline use.
 
