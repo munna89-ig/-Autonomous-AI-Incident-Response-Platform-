@@ -86,6 +86,8 @@ export interface IncidentView {
     budget: Fields | null;
   }[];
   reopened: number;
+  /** Phase 7: agent runs, full trajectories and flagged prompt injections. */
+  agent: { runs: Fields[]; trajectory: Fields[]; injections: Fields[] };
   dispatched: string[];
   /** Phase 6: executed actions by idempotency key (one effect each). */
   applied: Record<
@@ -250,6 +252,12 @@ function summary(e: DomainEvent): string {
       return `compensation for ${text(p.step)}: ${p.ok ? 'done' : 'FAILED'}`;
     case 'regression.predicted':
       return `regression predicted at ${text(p.at)}: ${text(p.reason)}`;
+    case 'agent.step':
+      return `agent step ${text(p.step)}: ${p.tool ? `tool ${text(p.tool)}` : 'no tool'}; ${text(p.reflection)}`;
+    case 'agent.injection.flagged':
+      return `prompt injection flagged in ${text(p.source)} ${text(p.id)}: treated as data`;
+    case 'agent.completed':
+      return `agent run ${text(p.runId)} ${text(p.outcome)}${p.stop && typeof p.stop === 'object' && !Array.isArray(p.stop) ? ` (${text(p.stop.guard)})` : ''}`;
     case 'budget.recorded':
       return `error budget consumed: ${text(p.consumedFraction)} of the period budget`;
     case 'command.accepted':
@@ -290,6 +298,7 @@ export function project(
         owner: null,
         rounds: [],
         reopened: 0,
+        agent: { runs: [], trajectory: [], injections: [] },
         dispatched: [],
         applied: {},
         replays: 0,
@@ -439,6 +448,15 @@ export function project(
         break;
       case 'budget.recorded':
         v.budget = p;
+        break;
+      case 'agent.step':
+        v.agent.trajectory.push(p);
+        break;
+      case 'agent.injection.flagged':
+        v.agent.injections.push(p);
+        break;
+      case 'agent.completed':
+        v.agent.runs.push(p);
         break;
       case 'command.accepted':
         v.commands[text(p.idempotencyKey)] = {

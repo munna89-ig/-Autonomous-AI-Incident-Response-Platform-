@@ -17,6 +17,9 @@ import type { CatalogQuery } from '../../../../domain/ports/driven/catalog-query
 import type { ChangeEventQuery } from '../../../../domain/ports/driven/change-event.port.js';
 import type { Clock } from '../../../../domain/ports/driven/clock.port.js';
 import type { RemediationGateway } from '../../../../domain/ports/driven/remediation.port.js';
+import type { Reasoner } from '../../../../domain/ports/driven/reasoning.port.js';
+import { runAgent } from '../../../../domain/use-cases/agent.js';
+import { RulesReasoner } from '../../../driven/reasoning/rules.reasoner.js';
 import {
   executeAction,
   verifyIncident,
@@ -33,6 +36,7 @@ import {
 } from '../../../../domain/use-cases/incidents.js';
 import {
   attributionConfig,
+  agentConfig,
   recoveryConfig,
 } from '../../../../config/config.loader.js';
 import { attributionCatalog, resolveSloPolicy } from '../catalog-policy.js';
@@ -48,14 +52,14 @@ const COMMANDS: readonly CommandName[] = [
   'reopen',
 ];
 
-function rethrow(err: unknown): never {
+export function rethrow(err: unknown): never {
   if (err instanceof CommandError)
     throw new HttpException(err.body(), err.status);
   throw err;
 }
 
-type H = Record<string, string | undefined>;
-const request = (headers: H, body: unknown) => {
+export type H = Record<string, string | undefined>;
+export const request = (headers: H, body: unknown) => {
   const fromBody =
     body && typeof body === 'object' && !Array.isArray(body)
       ? (body as Record<string, unknown>).idempotencyKey
@@ -82,7 +86,28 @@ export class IncidentsController {
     @Inject(TOKENS.clock) private readonly clock: Clock,
     @Inject(TOKENS.remediation)
     private readonly gateway: RemediationGateway,
+    @Inject(TOKENS.reasoner) private readonly reasoner: Reasoner,
   ) {}
+
+  /** Phase 7: run the bounded agent (observe/propose only; never changes state except a budget escalation). */
+  @Post(':id/agent') @HttpCode(200) async agent(
+    @Param('id') id: string,
+    @Headers() headers: H,
+    @Body() body: unknown,
+  ) {
+    const out = await runAgent(
+      {
+        store: this.store,
+        clock: this.clock,
+        reasoner: this.reasoner,
+        fallback: new RulesReasoner(),
+      },
+      id,
+      request(headers, body),
+      { policy: agentConfig(), safety: recoveryConfig().safety },
+    ).catch(rethrow);
+    return out.result;
+  }
 
   private deps() {
     return { store: this.store, clock: this.clock, changes: this.changes };
@@ -184,7 +209,7 @@ export class IncidentsController {
         {
           error: 'NOT_FOUND',
           message: `Unknown command ${command}`,
-          detail: { commands: [...COMMANDS, 'execute', 'verify'] },
+          detail: { commands: [...COMMANDS, 'execute', 'verify', 'agent'] },
         },
         404,
       );

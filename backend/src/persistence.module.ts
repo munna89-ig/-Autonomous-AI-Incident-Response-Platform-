@@ -9,6 +9,9 @@ import { JsonFixtureSource } from './adapters/driven/telemetry/fixture-telemetry
 import { SystemClock } from './adapters/driven/clock/system-clock.adapter.js';
 import { SimulatedGitOps } from './adapters/driven/remediation/simulated-gitops.adapter.js';
 import { adapterConfig } from './config/config.loader.js';
+import { RulesReasoner } from './adapters/driven/reasoning/rules.reasoner.js';
+import { FaultReasoner } from './adapters/driven/reasoning/fault.reasoner.js';
+import { ClaudeReasoner } from './adapters/driven/reasoning/claude.reasoner.js';
 
 @Module({
   providers: [
@@ -37,6 +40,20 @@ import { adapterConfig } from './config/config.loader.js';
     },
     { provide: TOKENS.clock, useClass: SystemClock },
     { provide: TOKENS.remediation, useFactory: () => new SimulatedGitOps() },
+    {
+      // Reasoning port: rules | llm | fault (REASONING_ADAPTER overrides). Swap by config only.
+      provide: TOKENS.reasoner,
+      useFactory: () => {
+        const c = adapterConfig();
+        if (c.reasoning === 'llm') return new ClaudeReasoner();
+        if (c.reasoning === 'fault')
+          return new FaultReasoner(c.fixtureDirectory);
+        if (c.reasoning === 'rules') return new RulesReasoner();
+        throw new Error(
+          `Unknown reasoning adapter ${c.reasoning}; expected rules, llm or fault`,
+        );
+      },
+    },
   ],
   exports: [
     DataSource,
@@ -46,6 +63,7 @@ import { adapterConfig } from './config/config.loader.js';
     TOKENS.fixtures,
     TOKENS.clock,
     TOKENS.remediation,
+    TOKENS.reasoner,
   ],
 })
 export class PersistenceModule implements OnApplicationShutdown {
