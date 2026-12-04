@@ -1,0 +1,189 @@
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Inject,
+  NotFoundException,
+  Param,
+  Post,
+} from '@nestjs/common';
+import type { Evidence } from '../../../../domain/entities/observation.entity.js';
+import type { AuditStore } from '../../../../domain/ports/driven/audit-store.port.js';
+import type { Clock } from '../../../../domain/ports/driven/clock.port.js';
+import type { Reasoning } from '../../../../domain/ports/driven/reasoning.port.js';
+import { TOKENS } from '../../../../domain/ports/tokens.js';
+import {
+  AUTONOMY_LEVELS,
+  type AutonomyLevel,
+} from '../../../../domain/safety-chain/guards.js';
+import {
+  buildIncidentPir,
+  getCalibrationReport,
+  getKillSwitchState,
+  readAgentTrajectory,
+  recordOperatorCorrection,
+  runAgentAndPersist,
+  setKillSwitch,
+} from '../../../../domain/use-cases/agent.js';
+import { agentConfig } from '../../../../config/config.loader.js';
+import { buildReasoningAdapter } from '../../../../reasoning.module.js';
+
+@Controller('agent')
+export class AgentController {
+  constructor(
+    @Inject(TOKENS.auditStore) private readonly store: AuditStore,
+    @Inject(TOKENS.clock) private readonly clock: Clock,
+    @Inject(TOKENS.reasoning) private readonly reasoning: Reasoning,
+  ) {}
+
+  @Get('status') async status() {
+    const cfg = agentConfig();
+    const active = buildReasoningAdapter();
+    const killSwitch = await getKillSwitchState(this.store);
+    return {
+      configuredAdapter: cfg.reasoning,
+      adapterStatus: active.status
+        ? active.status()
+        : (this.reasoning.status?.() ?? { adapter: cfg.reasoning }),
+      killSwitch,
+      budget: cfg.budget,
+    };
+  }
+
+  @Post('run')
+  @HttpCode(200)
+  async run(@Body() body: Record<string, unknown>) {
+    if (!body || typeof body !== 'object') {
+      throw new BadRequestException('Expected JSON body');
+    }
+    const incidentId =
+      typeof body.incidentId === 'string' && body.incidentId.trim()
+        ? body.incidentId.trim()
+        : 'INC-adhoc';
+    const service =
+      typeof body.service === 'string' && body.service.trim()
+        ? body.service.trim()
+        : 'payments-api';
+    const autonomy =
+      typeof body.autonomy === 'string' &&
+      AUTONOMY_LEVELS.includes(body.autonomy as AutonomyLevel)
+        ? (body.autonomy as AutonomyLevel)
+        : 'L1';
+
+    const evidence: Evidence[] = Array.isArray(body.evidence)
+      ? (body.evidence as Evidence[])
+      : [];
+
+    const cfg = agentConfig();
+    const requestedAdapter =
+      typeof body.adapter === 'string' &&
+      ['rules', 'llm', 'fault'].includes(body.adapter)
+        ? (body.adapter as 'rules' | 'llm' | 'fault')
+        : undefined;
+    const adapter = buildReasoningAdapter(requestedAdapter);
+    return runAgentAndPersist(
+      { store: this.store, clock: this.clock, reasoning: adapter },
+      {
+        incidentId,
+        service,
+        autonomy,
+        evidence,
+        budgetLimits: cfg.budget,
+        blindSpotCase: Boolean(body.blindSpotCase),
+        expectedObject:
+          typeof body.expectedObject === 'string'
+            ? body.expectedObject
+            : undefined,
+        idempotencyKey:
+          typeof body.idempotencyKey === 'string'
+            ? body.idempotencyKey
+            : undefined,
+      },
+    );
+  }
+
+  @Get('trajectories/:runId') async trajectory(@Param('runId') runId: string) {
+    const found = await readAgentTrajectory(this.store, runId);
+    if (!found) throw new NotFoundException(`Trajectory ${runId} not found`);
+    return found;
+  }
+
+  @Get('kill-switch') getKillSwitch() {
+    return getKillSwitchState(this.store);
+  }
+
+  @Post('kill-switch')
+  @HttpCode(200)
+  toggleKillSwitch(@Body() body: Record<string, unknown>) {
+    if (!body || typeof body.active !== 'boolean') {
+      throw new BadRequestException('Expected boolean field "active"');
+    }
+    const actor =
+      typeof body.actor === 'string' && body.actor.trim()
+        ? body.actor.trim()
+        : 'operator';
+    const reason =
+      typeof body.reason === 'string' && body.reason.trim()
+        ? body.reason.trim()
+        : body.active
+          ? 'Emergency Kill Switch engaged'
+          : 'Kill Switch released';
+    return setKillSwitch(this.store, this.clock, {
+      active: body.active,
+      actor,
+      reason,
+      idempotencyKey:
+        typeof body.idempotencyKey === 'string'
+          ? body.idempotencyKey
+          : undefined,
+    });
+  }
+
+  @Get('learn/calibration') calibration() {
+    return getCalibrationReport(this.store);
+  }
+
+  @Post('learn/corrections')
+  @HttpCode(201)
+  createCorrection(@Body() body: Record<string, unknown>) {
+    const reqFields = [
+      'incidentId',
+      'service',
+      'wrongCause',
+      'correctedObject',
+      'correctedField',
+      'note',
+    ] as const;
+    for (const f of reqFields) {
+      if (typeof body?.[f] !== 'string' || !(body[f] as string).trim()) {
+        throw new BadRequestException(`Expected non-empty string field "${f}"`);
+      }
+    }
+    return recordOperatorCorrection(this.store, this.clock, {
+      incidentId: (body.incidentId as string).trim(),
+      service: (body.service as string).trim(),
+      wrongCause: (body.wrongCause as string).trim(),
+      correctedObject: (body.correctedObject as string).trim(),
+      correctedField: (body.correctedField as string).trim(),
+      note: (body.note as string).trim(),
+      actor:
+        typeof body.actor === 'string' && body.actor.trim()
+          ? body.actor.trim()
+          : 'sre-operator',
+      role:
+        typeof body.role === 'string' && body.role.trim()
+          ? body.role.trim()
+          : 'SRE',
+    });
+  }
+
+  @Get('learn/pir/:incidentId') async pir(
+    @Param('incidentId') incidentId: string,
+  ) {
+    const report = await buildIncidentPir(this.store, this.clock, incidentId);
+    if (!report) throw new NotFoundException(`Incident ${incidentId} not found`);
+    return report;
+  }
+}

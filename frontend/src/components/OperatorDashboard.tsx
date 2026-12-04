@@ -5,11 +5,15 @@ import {
   checkBackendHealth,
   evaluateSloStream,
   formatBst,
+  getAgentStatus,
   getAuditHistory,
   getServices,
   getSlos,
   loadFixturePath,
+  runLiveAgent,
+  setBackendKillSwitch,
   updateServiceSlo,
+  type LiveAgentRunResponse,
   type LiveSloEvaluation,
 } from "@/lib/api";
 import { computeBudgetRemainingPct, SCENARIOS } from "@/lib/scenarios";
@@ -60,6 +64,10 @@ export function OperatorDashboard() {
   const [savingService, setSavingService] = useState<string | null>(null);
   const [activeStream, setActiveStream] = useState<string | null>(null);
   const [liveEval, setLiveEval] = useState<LiveSloEvaluation | null>(null);
+  const [liveAgentRun, setLiveAgentRun] = useState<LiveAgentRunResponse | null>(
+    null,
+  );
+  const [runningAgent, setRunningAgent] = useState(false);
   const [lifecycle, setLifecycle] = useState<IncidentStatus>(
     scenario.lifecycle,
   );
@@ -118,6 +126,13 @@ export function OperatorDashboard() {
       } catch {
         // Keep scenario defaults if /services or /slo is unavailable.
       }
+      try {
+        const st = await getAgentStatus();
+        setKillSwitchActive(st.killSwitch.active);
+        if (st.killSwitch.active) setAutonomy("L0");
+      } catch {
+        // Agent status optional.
+      }
     }
   }, []);
 
@@ -138,6 +153,7 @@ export function OperatorDashboard() {
     const next = SCENARIOS.find((s) => s.id === nextId) ?? SCENARIOS[0];
     scenarioVersion.current++;
     setLiveEval(null);
+    setLiveAgentRun(null);
     setActiveStream(null);
     setLoadingFixture(false);
     setActiveScenarioId(next.id);
@@ -149,10 +165,24 @@ export function OperatorDashboard() {
     setToast(`Loaded Scenario ${next.code}: ${next.name}`);
   }
 
-  function handleToggleKillSwitch() {
-    if (!killSwitchActive) {
-      setKillSwitchActive(true);
-      setAutonomy("L0");
+  async function handleToggleKillSwitch() {
+    const nextActive = !killSwitchActive;
+    setKillSwitchActive(nextActive);
+    setAutonomy(nextActive ? "L0" : "L1");
+    if (health.alive) {
+      try {
+        await setBackendKillSwitch(
+          nextActive,
+          `operator:${role.toLowerCase()}`,
+          nextActive
+            ? "Emergency Kill Switch engaged from Operator UI"
+            : "Kill Switch released from Operator UI",
+        );
+      } catch {
+        // Keep local toggle even if backend call fails.
+      }
+    }
+    if (nextActive) {
       pushAudit(
         "kill_switch.engaged",
         "Kill Switch activated: dropped all incidents to L0 Observe within 1 step and halted agent execution.",
@@ -160,14 +190,51 @@ export function OperatorDashboard() {
       );
       setToast("KILL SWITCH ENGAGED — Autonomy forced to L0 Observe.");
     } else {
-      setKillSwitchActive(false);
-      setAutonomy("L1");
       pushAudit(
         "kill_switch.released",
         "Kill Switch released by operator; autonomy restored to L1 Suggest.",
         "implemented",
       );
       setToast("Kill Switch released — Autonomy set to L1 Suggest.");
+    }
+  }
+
+  async function handleRunLiveAgent(adapter: "llm" | "rules" | "fault") {
+    setRunningAgent(true);
+    try {
+      const evidence = scenario.attribution.evidenceLinks.map((ev) => ({
+        id: ev.id,
+        source: ev.source,
+        timestamp: ev.timestampBst,
+        attributes: {
+          title: ev.title,
+          snippet: ev.snippet,
+          controlPlaneObject: scenario.attribution.controlPlaneObject,
+          field: scenario.attribution.field,
+          commit: scenario.attribution.changeEventId,
+        },
+      }));
+      const res = await runLiveAgent({
+        incidentId: `INC-${scenario.code}-live`,
+        service: "payments-api",
+        autonomy,
+        adapter,
+        evidence,
+      });
+      setLiveAgentRun(res);
+      pushAudit(
+        "agent.run_completed",
+        `Live Phase 7 agent run ${res.runId} (${res.adapter.adapter}) -> ${res.outcome} (${res.trajectory.length} steps, ${res.promptInjections.length} prompt injections flagged).`,
+        "measured",
+      );
+      setToast(
+        `Agent run ${res.runId} finished: ${res.outcome} via ${res.adapter.adapter}`,
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Agent run failed";
+      setToast(`Agent run error: ${msg}`);
+    } finally {
+      setRunningAgent(false);
     }
   }
 
@@ -439,6 +506,10 @@ export function OperatorDashboard() {
           scenario={scenario}
           auditLog={auditLog}
           killSwitchActive={killSwitchActive}
+          backendLive={health.alive}
+          liveAgentRun={liveAgentRun}
+          runningAgent={runningAgent}
+          onRunLiveAgent={(adapter) => void handleRunLiveAgent(adapter)}
         />
       </main>
     </div>
