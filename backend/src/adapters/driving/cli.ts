@@ -1,4 +1,5 @@
 import { InAppNotifier } from '../driven/notifications/in-app-notifier.adapter.js';
+import { gmailMailerFromEnv } from '../driven/notifications/gmail-mailer.adapter.js';
 import {
   adapterConfig,
   attributionConfig,
@@ -113,7 +114,11 @@ async function main() {
         );
       }
       case 'drain':
-        return { delivered: await drainOutbox(new InAppNotifier(db)) };
+        return {
+          delivered: await drainOutbox(
+            new InAppNotifier(db, gmailMailerFromEnv()),
+          ),
+        };
     }
   } finally {
     await db.destroy();
