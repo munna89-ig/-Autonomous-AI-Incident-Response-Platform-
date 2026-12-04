@@ -70,8 +70,12 @@ export function LiveIncidentPanel({ role, autonomy, backendLive }: Props) {
   const [responses, setResponses] = useState<
     { label: string; status: number; body: unknown }[]
   >([]);
-  const [lastPlanKey, setLastPlanKey] = useState<string | null>(null);
+  const [lastPlan, setLastPlan] = useState<{
+    key: string;
+    step?: number;
+  } | null>(null);
   const [lastExecKey, setLastExecKey] = useState<string | null>(null);
+  const [selectedStep, setSelectedStep] = useState<number | "">("");
   const [after, setAfter] = useState("A-after");
 
   async function verifyWith(id: string, code: string) {
@@ -109,14 +113,12 @@ export function LiveIncidentPanel({ role, autonomy, backendLive }: Props) {
   async function open() {
     setBusy(true);
     setResponses([]);
-    setLastPlanKey(null);
+    setLastPlan(null);
+    setLastExecKey(null);
+    setSelectedStep("");
     try {
       const loaded = await loadFixturePath(`simulated/demo-${demo}.json`);
-      const r = await openIncident(
-        loaded.stream,
-        op,
-        autonomy === "L0" ? "L3" : autonomy,
-      );
+      const r = await openIncident(loaded.stream, op, autonomy);
       log(`POST /incidents (demo-${demo})`, r);
       const body = r.body as { incidentId?: string | null };
       if (r.ok && body.incidentId) await refresh(body.incidentId);
@@ -315,14 +317,38 @@ export function LiveIncidentPanel({ role, autonomy, backendLive }: Props) {
                     Confirm attribution
                   </button>
                 )}
+                {incident.plan.some((a) => a.applicable) && (
+                  <select
+                    aria-label="Step to approve"
+                    className="rounded border border-zinc-700 bg-zinc-950 px-2 py-1 font-mono text-xs"
+                    value={selectedStep}
+                    onChange={(e) =>
+                      setSelectedStep(
+                        e.target.value ? Number(e.target.value) : "",
+                      )
+                    }
+                  >
+                    <option value="">recommended step</option>
+                    {incident.plan
+                      .filter((a) => a.applicable)
+                      .map((a) => (
+                        <option key={a.step} value={a.step}>
+                          step {a.step}: {a.level} ({a.mechanism})
+                        </option>
+                      ))}
+                  </select>
+                )}
                 <button
                   className="rounded bg-emerald-700 px-2 py-1 text-white disabled:opacity-40"
                   disabled={busy}
                   onClick={() => {
                     const key = `plan-${incident.id}-${Date.now().toString(36)}`;
-                    setLastPlanKey(key);
-                    void run(`approve plan as ${role}`, () =>
-                      decidePlan(incident.id, "approve", op, key),
+                    const step =
+                      selectedStep === "" ? undefined : selectedStep;
+                    setLastPlan({ key, step });
+                    void run(
+                      `approve plan${step ? ` step ${step}` : ""} as ${role}`,
+                      () => decidePlan(incident.id, "approve", op, key, step),
                     );
                   }}
                 >
@@ -330,12 +356,18 @@ export function LiveIncidentPanel({ role, autonomy, backendLive }: Props) {
                 </button>
                 <button
                   className="rounded border border-zinc-600 px-2 py-1 disabled:opacity-40"
-                  disabled={busy || !lastPlanKey}
+                  disabled={busy || !lastPlan}
                   title="Resend the last approval with the same Idempotency-Key"
                   onClick={() =>
-                    lastPlanKey &&
+                    lastPlan &&
                     void run("replay approval (same key)", () =>
-                      decidePlan(incident.id, "approve", op, lastPlanKey),
+                      decidePlan(
+                        incident.id,
+                        "approve",
+                        op,
+                        lastPlan.key,
+                        lastPlan.step,
+                      ),
                     )
                   }
                 >

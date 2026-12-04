@@ -6,18 +6,16 @@ export interface BackendServiceRow {
   id: string;
   team: string;
   on_edge_path: boolean;
-  initial_target: number;
-  target_override: number | null;
 }
 
 export interface BackendSloRow {
   service: string;
-  effectiveTarget: number;
-  yamlTarget: number;
-  overrideTarget: number | null;
+  objective: number;
+  scope?: string;
 }
 
 export interface BackendHistoryEvent {
+  version?: number;
   seq?: number;
   type: string;
   recordedAt?: string;

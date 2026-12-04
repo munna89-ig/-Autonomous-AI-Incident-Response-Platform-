@@ -1,7 +1,10 @@
 "use client";
 
+import Link from "next/link";
 import {
   Activity,
+  LogIn,
+  LogOut,
   OctagonAlert,
   RefreshCw,
   ShieldAlert,
@@ -44,6 +47,8 @@ interface TopControlBarProps {
   onRefreshBackend: () => void;
   onLoadSampleFixture: () => void;
   loadingFixture: boolean;
+  operatorEmail?: string | null;
+  onSignOut?: () => void;
 }
 
 export function TopControlBar({
@@ -61,6 +66,8 @@ export function TopControlBar({
   onRefreshBackend,
   onLoadSampleFixture,
   loadingFixture,
+  operatorEmail,
+  onSignOut,
 }: TopControlBarProps) {
   const healthDot =
     health.mode === "live"
@@ -207,6 +214,30 @@ export function TopControlBar({
           >
             <RefreshCw className="h-3.5 w-3.5" />
           </button>
+
+          <Link
+            href="/login"
+            title={
+              operatorEmail
+                ? `Signed in as ${operatorEmail} — switch operator`
+                : "Open Liquid Glass operator login"
+            }
+            className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.06] px-2.5 py-1.5 text-xs font-medium text-zinc-200 backdrop-blur-md hover:border-emerald-400/40 hover:bg-emerald-500/15 hover:text-emerald-200 transition"
+          >
+            <LogIn className="h-3.5 w-3.5" />
+            <span>{operatorEmail ? operatorEmail.split("@")[0] : "Login"}</span>
+          </Link>
+
+          {onSignOut && (
+            <button
+              type="button"
+              onClick={onSignOut}
+              title="Sign out and return to /login"
+              className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-xs text-zinc-400 hover:border-rose-500/40 hover:text-rose-200 transition"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+            </button>
+          )}
 
           {/* Kill Switch */}
           <button

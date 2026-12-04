@@ -192,7 +192,15 @@ export const decidePlan = (
   decision: "approve" | "reject",
   op: Operator,
   key = newKey("plan"),
-) => command(id, "plan-decision", { decision }, op, key);
+  step?: number,
+) =>
+  command(
+    id,
+    "plan-decision",
+    { decision, ...(step !== undefined ? { step } : {}) },
+    op,
+    key,
+  );
 export const decideAttribution = (
   id: string,
   decision: "confirm" | "correct",

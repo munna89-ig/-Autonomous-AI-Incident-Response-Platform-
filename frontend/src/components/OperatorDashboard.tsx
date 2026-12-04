@@ -1,11 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import {
   checkBackendHealth,
   formatBst,
   getAuditHistory,
   getServices,
+  getSlos,
   loadFixturePath,
   updateServiceSlo,
 } from "@/lib/api";
@@ -19,6 +21,10 @@ import type {
   ServiceRecord,
 } from "@/lib/types";
 import { AttributionBlastPanel } from "./AttributionBlastPanel";
+import {
+  OPERATOR_SESSION_KEY,
+  type OperatorSession,
+} from "./LiquidGlassLogin";
 import { LiveIncidentPanel } from "./LiveIncidentPanel";
 import { RemediationSafetyPanel } from "./RemediationSafetyPanel";
 import { SloBurnPanel } from "./SloBurnPanel";
@@ -34,9 +40,11 @@ const INITIAL_HEALTH: BackendHealth = {
 };
 
 export function OperatorDashboard() {
+  const router = useRouter();
   const [health, setHealth] = useState<BackendHealth>(INITIAL_HEALTH);
   const [bstClock, setBstClock] = useState<string>("UTC+6 (BST)");
   const [role, setRole] = useState<OperatorRole>("SRE");
+  const [operatorEmail, setOperatorEmail] = useState<string | null>(null);
   const [autonomy, setAutonomy] = useState<AutonomyLevel>("L1");
   const [killSwitchActive, setKillSwitchActive] = useState(false);
 
@@ -88,22 +96,30 @@ export function OperatorDashboard() {
     setHealth(h);
     if (h.alive) {
       try {
-        const rows = await getServices();
+        const [rows, slos] = await Promise.all([getServices(), getSlos()]);
+        const sloMap = new Map(slos.map((s) => [s.service, s.objective]));
         const patch: Record<string, Partial<ServiceRecord>> = {};
         for (const row of rows) {
-          const effective = Number(row.target_override ?? row.initial_target);
+          const effective = sloMap.get(row.id);
           patch[row.id] = {
             team: row.team,
             onEdgePath: row.on_edge_path,
-            objective: Number.isFinite(effective) ? effective : 0.999,
+            objective:
+              typeof effective === "number" && Number.isFinite(effective)
+                ? effective
+                : 0.999,
           };
-          if (row.id === "gateway-edge" && Number.isFinite(effective)) {
+          if (
+            row.id === "gateway-edge" &&
+            typeof effective === "number" &&
+            Number.isFinite(effective)
+          ) {
             setSloTarget(effective);
           }
         }
         setServicesOverride(patch);
       } catch {
-        // Keep scenario defaults if /services is unavailable.
+        // Keep scenario defaults if /services or /slo is unavailable.
       }
     }
   }, []);
@@ -113,6 +129,25 @@ export function OperatorDashboard() {
     const id = setInterval(tick, 1000);
     const bootstrap = setTimeout(() => {
       tick();
+      try {
+        const raw =
+          window.localStorage.getItem(OPERATOR_SESSION_KEY) ??
+          window.sessionStorage.getItem(OPERATOR_SESSION_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw) as Partial<OperatorSession>;
+          if (
+            parsed.role &&
+            ["SRE", "Platform", "Service Owner", "Manager"].includes(parsed.role)
+          ) {
+            setRole(parsed.role);
+          }
+          if (typeof parsed.email === "string" && parsed.email) {
+            setOperatorEmail(parsed.email);
+          }
+        }
+      } catch {
+        // Ignore unavailable storage or malformed local session.
+      }
       void refreshBackend();
     }, 0);
     return () => {
@@ -206,14 +241,19 @@ export function OperatorDashboard() {
         const history = await getAuditHistory(res.stream);
         if (history.length > 0) {
           setAuditLog((prev) => [
-            ...history.map((h, i) => ({
-              id: `LIVE-${h.seq ?? i}`,
-              timestampBst: h.recordedAt ?? formatBst(),
-              actor: "postgres.event_store",
-              eventType: h.type,
-              summary: `Persisted stream event #${h.seq ?? i + 1} (${res.stream})`,
-              tag: "measured" as const,
-            })),
+            ...history.map((h, i) => {
+              const seq = h.version ?? h.seq ?? i + 1;
+              return {
+                id: `LIVE-${seq}`,
+                timestampBst: h.recordedAt
+                  ? formatBst(new Date(h.recordedAt))
+                  : formatBst(),
+                actor: "postgres.event_store",
+                eventType: h.type,
+                summary: `Persisted stream event #${seq} (${res.stream})`,
+                tag: "measured" as const,
+              };
+            }),
             ...prev,
           ]);
         }
@@ -286,6 +326,16 @@ export function OperatorDashboard() {
     setToast("Incident closed by human operator (RESOLVED).");
   }
 
+  function handleSignOut() {
+    try {
+      window.localStorage.removeItem(OPERATOR_SESSION_KEY);
+      window.sessionStorage.removeItem(OPERATOR_SESSION_KEY);
+    } catch {
+      // Ignore unavailable storage.
+    }
+    router.replace("/login");
+  }
+
   const effectiveServices: ServiceRecord[] = scenario.services.map((svc) => ({
     ...svc,
     ...(servicesOverride[svc.id] ?? {}),
@@ -309,6 +359,8 @@ export function OperatorDashboard() {
         onRefreshBackend={() => void refreshBackend()}
         onLoadSampleFixture={() => void handleLoadSampleFixture()}
         loadingFixture={loadingFixture}
+        operatorEmail={operatorEmail}
+        onSignOut={handleSignOut}
       />
 
       <main className="mx-auto max-w-[1600px] space-y-4 px-4 py-4 pb-12">
