@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { FixtureCachingStore } from '../../src/adapters/driven/persistence/fixture-cache-store.adapter.js';
+import {
+  FixtureCachingStore,
+  asJsonb,
+} from '../../src/adapters/driven/persistence/fixture-cache-store.adapter.js';
 import {
   singleFlight,
   flightKey,
@@ -117,5 +120,49 @@ describe('singleFlight', () => {
       singleFlight(null, async () => runs++),
     ]);
     expect(runs).toBe(2);
+  });
+});
+
+describe('FixtureCachingStore seeding on import', () => {
+  it('caches a freshly imported fixture so the first read never hits the database', async () => {
+    const inner = new CountingStore();
+    const store = new FixtureCachingStore(inner);
+    await store.append({
+      stream: FIXTURE,
+      expectedVersion: 0,
+      key: 'import',
+      fingerprint: 'd',
+      events: [
+        { type: 'fixture.loaded', payload: { source: 's', digest: 'd' } },
+        {
+          type: 'requests.observed',
+          payload: { rows: [{ zeta: 1, a: 2, skip: undefined } as never] },
+        },
+      ],
+      messages: [],
+      result: {},
+    });
+    const events = await store.read(FIXTURE);
+    expect(inner.reads.get(FIXTURE)).toBeUndefined();
+    expect(events.map((e) => e.version)).toEqual([1, 2]);
+    expect(JSON.stringify(events[1].payload)).toBe(
+      '{"rows":[{"a":2,"zeta":1}]}',
+    );
+  });
+});
+
+describe('asJsonb', () => {
+  it('orders keys like Postgres jsonb (shorter first, then bytewise) and drops undefined', () => {
+    expect(
+      JSON.stringify(
+        asJsonb({
+          bb: 1,
+          a: 2,
+          c: undefined,
+          aa: [3, undefined],
+          d: new Date(0),
+        }),
+      ),
+    ).toBe('{"a":2,"d":"1970-01-01T00:00:00.000Z","aa":[3,null],"bb":1}');
   });
 });

@@ -32,7 +32,12 @@ describe('Section 3: canary degradation severity classification', () => {
     const blast: BlastRadius = {
       origin: 'payments-api',
       services: [
-        { service: 'payments-api', role: 'origin', team: 'TEAM-PAYMENTS', onEdgePath: true },
+        {
+          service: 'payments-api',
+          role: 'origin',
+          team: 'TEAM-PAYMENTS',
+          onEdgePath: true,
+        },
       ],
       routes: [],
       journeys: [],
@@ -73,7 +78,7 @@ describe('Section 9 & 11: severity override command and PATCH /incidents/:id', (
     const h = harness();
     const stream = await h.load(scenarioE());
     const opened = await h.open(stream, { key: 'open-sev-1' });
-    const id = String(opened.result.incidentId);
+    const id = opened.result.incidentId as string;
     const before = await h.read(id);
     expect(before.severity).toBe('SEV-2');
 
@@ -143,7 +148,9 @@ describe('Section 9 & 11: severity override command and PATCH /incidents/:id', (
 
     const after = await h.read(id);
     expect(after.severity).toBe('SEV-1');
-    const sevEvents = after.timeline.filter((t) => t.type === 'severity.changed');
+    const sevEvents = after.timeline.filter(
+      (t) => t.type === 'severity.changed',
+    );
     expect(sevEvents).toHaveLength(1);
     expect(sevEvents[0].summary).toContain('SEV-2 -> SEV-1');
     expect(sevEvents[0].summary).toContain('sre.alice');
@@ -155,8 +162,8 @@ describe('Section 9 & 11: severity override command and PATCH /incidents/:id', (
     const sE = await h.load(scenarioE());
     const incA = await h.open(sA, { key: 'open-list-a' });
     const incE = await h.open(sE, { key: 'open-list-e' });
-    const idA = String(incA.result.incidentId);
-    const idE = String(incE.result.incidentId);
+    const idA = incA.result.incidentId as string;
+    const idE = incE.result.incidentId as string;
 
     const readSpy = vi.spyOn(h.store, 'read');
     const eventsForStreams = vi.fn(async (streams: readonly string[]) => {
@@ -171,8 +178,16 @@ describe('Section 9 & 11: severity override command and PATCH /incidents/:id', (
       services: async () => [],
       controlPlaneObjects: async () => [],
       incidents: async () => [
-        { stream: `incident/${idA}`, version: 1, opened_at: '2026-12-03T00:00:00Z' },
-        { stream: `incident/${idE}`, version: 1, opened_at: '2026-12-03T00:01:00Z' },
+        {
+          stream: `incident/${idA}`,
+          version: 1,
+          opened_at: '2026-12-03T00:00:00Z',
+        },
+        {
+          stream: `incident/${idE}`,
+          version: 1,
+          opened_at: '2026-12-03T00:01:00Z',
+        },
       ],
       eventsForStreams,
       setTarget: async () => true,
@@ -202,7 +217,11 @@ describe('Section 9 & 11: severity override command and PATCH /incidents/:id', (
       // PATCH /incidents/:id changes severity
       const patched = await controller.patch(
         idE,
-        { 'idempotency-key': 'patch-sev-1', 'x-operator-role': 'SRE', 'x-operator': 'sre.tara' },
+        {
+          'idempotency-key': 'patch-sev-1',
+          'x-operator-role': 'SRE',
+          'x-operator': 'sre.tara',
+        },
         { severity: 'SEV-1', reason: 'Elevated during checkout peak' },
       );
       expect(patched).toMatchObject({
@@ -216,7 +235,11 @@ describe('Section 9 & 11: severity override command and PATCH /incidents/:id', (
       if (beforeA.status === 'AWAITING_APPROVAL') {
         const sentBack = await controller.patch(
           idA,
-          { 'idempotency-key': 'patch-rev-1', 'x-operator-role': 'SRE', 'x-operator': 'sre.tara' },
+          {
+            'idempotency-key': 'patch-rev-1',
+            'x-operator-role': 'SRE',
+            'x-operator': 'sre.tara',
+          },
           { status: 'NEEDS_REVIEW', reason: 'Double-check blast radius' },
         );
         expect(sentBack.status).toBe('NEEDS_REVIEW');
