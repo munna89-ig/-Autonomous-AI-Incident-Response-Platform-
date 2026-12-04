@@ -54,7 +54,7 @@ const VERIFIERS: readonly OperatorRole[] = ['SRE', 'Platform', 'Service Owner'];
 const ID = /^INC-[0-9a-f]{12}$/;
 const asJson = <T>(v: T) => JSON.parse(JSON.stringify(v ?? null)) as Json;
 
-function validate(
+export function validate(
   req: CommandRequest,
   fields: Record<string, 'string' | 'number'>,
   required: string[],
@@ -104,7 +104,7 @@ function validate(
   return { key: req.idempotencyKey as string, body, actor };
 }
 
-async function load(store: AuditStore, id: string) {
+export async function load(store: AuditStore, id: string) {
   const view = ID.test(id)
     ? project(id, await store.read(incidentStream(id)))
     : undefined;
@@ -115,7 +115,7 @@ async function load(store: AuditStore, id: string) {
   return view;
 }
 
-async function fixtureContext(store: AuditStore, stream: string) {
+export async function fixtureContext(store: AuditStore, stream: string) {
   const fixture = await loadStoredFixture(store, stream);
   const evidence = isObject(fixture.evidence) ? fixture.evidence : {};
   return {
@@ -128,7 +128,7 @@ async function fixtureContext(store: AuditStore, stream: string) {
   };
 }
 
-function append(
+export function append(
   deps: { store: AuditStore },
   id: string,
   view: IncidentView,

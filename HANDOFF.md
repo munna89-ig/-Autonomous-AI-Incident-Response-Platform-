@@ -1,6 +1,6 @@
 # Handoff for the next agent
 
-Last updated: 2026-12-04. Phases 1–6 are implemented on `main`. The work branch is `munna`. Continue on **your own branch**, then merge to `main`.
+Last updated: 2026-12-04. Phases 1–6 and the core of Phase 7 are implemented on `main`. The work branch is `munna`. Continue on **your own branch**, then merge to `main`.
 
 ## Rules
 
@@ -18,7 +18,7 @@ cd backend
 npm ci
 npx tsc --noEmit -p tsconfig.json
 npm run lint
-npm test            # 137 tests
+npm test            # 152 tests
 npm run build
 npm run sample:scenarios
 # with a local Postgres:
@@ -26,7 +26,7 @@ npm run phase1 -- migrate
 npm run seed
 PORT=3000 npm run start:prod &
 npm run worker &
-API_URL=http://127.0.0.1:3000 npm run demo   # 34/34 checks
+API_URL=http://127.0.0.1:3000 npm run demo   # 43/43 checks (rules); with REASONING_ADAPTER=fault, 42/42 including Scenario R
 ```
 
 Frontend: `cd frontend && npm ci && npm run lint && npm run build`. Run it with `BACKEND_URL=http://127.0.0.1:3000 npm run dev`. The top panel, "LIVE · Phase 5 incident lifecycle & safety chain", drives the real API.
@@ -39,24 +39,33 @@ Frontend: `cd frontend && npm ci && npm run lint && npm run build`. Run it with 
 | 3 Correlate | `src/domain/correlation`, live adapters | `test/unit/correlation*` |
 | 4 Attribution | `src/domain/attribution` | `test/unit/attribution` |
 | 5 Ladder, safety chain, lifecycle | `src/domain/{state-machine,safety-chain,incident}`, `use-cases/incidents.ts`, `IncidentsController` | `test/unit/incident/phase5.spec.ts` |
+| 7 Agent, guardrails | `src/domain/agent/{guardrails,tools,loop}.ts`, `use-cases/agent.ts`, `adapters/driven/reasoning/*`, `AgentController`, `config/agent.config.yaml`, `fixtures/agentic/llm-faults.json` | `test/unit/agent/phase7.spec.ts` |
 | 6 Saga, verify | `src/domain/saga`, `incident/verify.ts`, `use-cases/remediation.ts`, `adapters/driven/remediation`, `worker/remediation.worker.ts` | `test/unit/incident/phase6.spec.ts` |
 
-Docs: `backend/README.md`, `backend/docs/phase-map.md`, ADRs 001–008, `backend/docs/judge-demo.md`. The spec is the blueprint PDF (R1–R17, Scenarios A–R).
+Docs: `backend/README.md`, `backend/docs/phase-map.md`, ADRs 001–009, `backend/docs/judge-demo.md`. The spec is the blueprint PDF (R1–R17, Scenarios A–R).
 
-## Next: Phase 7 (R14, R15, R16)
+## Phase 7: done vs. remaining
 
-1. **Bounded agent loop** (Observe → Plan → Act → Reflect), with typed allowlisted tools: `query_metrics`, `query_logs`, `get_trace`, `list_changes`, `propose_attribution`, `propose_plan`, `open_revert_pr`.
-   - The agent never mutates incident state directly. It proposes through the existing use cases: `openIncident`, the `handleCommand` commands and `executeAction`.
-   - Start in `src/domain/agent` (exists, empty) and `src/adapters/driven/reasoning` (Gemini, deterministic and fault strategies; `config` has reasoning bindings).
-2. **Trajectories.** Store each step as events (input digest, reasoning summary, tool, args, result, guardrail decisions, duration, tokens). Show them in the UI's TrajectoryAuditPanel, which is static today.
-3. **Five guardrail layers outside the LLM:**
-   1. Input: logs, commits and spans are untrusted. Injection is flagged as evidence (Scenario Q).
-   2. Tool: allowlist, schema validation, dry-run and an idempotency key on writes.
-   3. Output: strict JSON. Every cited evidence ID must exist (use `findEvidence` in `attribution/lookup.ts`). No invented probabilities.
-   4. Policy: the safety chain overrides the model. The model can never raise autonomy.
-   5. Budget: steps, tool calls, tokens, wall-clock time, actions per hour, and repeated-plan detection (Scenario R).
-4. **Autonomy and kill switch.** The kill switch drops all incidents to L0 within one step. An approval timeout escalates and never auto-approves. Autonomy is already an incident command (`POST /incidents/:id/autonomy`); add a global kill switch.
-5. **Learn.** Track calibration metrics. Produce a post-incident review. Store operator corrections and reuse them visibly.
+Done (see README "Phase 7" and ADR 009):
+
+- **Agent loop.** `POST /incidents/:id/agent` runs a bounded loop that observes and proposes and never changes state; a budget stop escalates. It uses 7 allowlisted tools. Runs are idempotent per key.
+- **Trajectories.** Each step is stored as `agent.step` events and projected to `view.agent`. The live UI panel shows the last run.
+- **Five guardrail layers** run in code, and each rejection is named `layer/guard`.
+- **Scenario Q** (injection flagged, not followed, real cause still attributed) and **Scenario R** (fault replay, each fault rejected by name, the repeated plan stopped by the budget, then escalation) both pass.
+- **Kill switch.** `POST /agent/kill-switch` writes to the `agent/control` stream, which is audited. The agent halts before its next step.
+- **Adapter swap by config only.** `REASONING_ADAPTER` takes `rules`, `llm` or `fault`. `llm` is Claude via `@anthropic-ai/sdk`, with model `claude-opus-5-5` (override with `REASONING_MODEL`) and `ANTHROPIC_API_KEY`. If it fails, it falls back to rules, and the fallback is recorded.
+
+Remaining:
+
+1. The kill switch should also **drop every open incident to L0**. Today it only halts the agent. Append `decision.recorded autonomy L0` to each open incident, or have the safety chain read the switch.
+2. **Approval timeout.** It should escalate and never auto-approve. This is not implemented; a worker could do it.
+3. **Learn:**
+   - calibration metrics (proposal vs. human confirm/correct);
+   - a post-incident review document;
+   - reuse of operator corrections. They are passed to the reasoner as `corrections` today, but the rules strategy ignores them and the UI does not show them.
+4. **Plan "edit" checkpoint.** The blueprint says approve/edit/reject; only approve and reject exist.
+5. The Claude adapter is not exercised in CI because it needs a key. Test it manually with `REASONING_ADAPTER=llm`.
+6. The static `TrajectoryAuditPanel` in the frontend is still mock data. The live panel shows real trajectories.
 
 ## Then: Phase 8 (R13, R17)
 
