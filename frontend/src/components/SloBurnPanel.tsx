@@ -223,7 +223,7 @@ export function SloBurnPanel({
         {liveEval?.requestPath && (
           <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] text-emerald-300">
             LIVE /slo/evaluate: {liveEval.status} • burn{" "}
-            {liveEval.requestPath.burnRate.toFixed(1)}× @{" "}
+            {liveEval.requestPath.burnRate == null ? "unavailable" : `${liveEval.requestPath.burnRate.toFixed(1)}×`} @{" "}
             {(liveEval.objective * 100).toFixed(1)}%
           </span>
         )}

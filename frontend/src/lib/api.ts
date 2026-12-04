@@ -22,33 +22,7 @@ export interface LiveSloEvaluation {
   objective: number;
   status: string;
   assumptions: string[];
-  requestPath?: {
-    total: number;
-    bad: number;
-    good: number;
-    sli: number;
-    errorRate: number;
-    burnRate: number;
-    exclusions?: {
-      rule: string;
-      label: string;
-      removed: number;
-      explanation: string;
-      sliWithoutThisExclusion: number;
-    }[];
-    ladder?: {
-      firing: boolean;
-      tiers: {
-        tier: number;
-        longMinutes: number;
-        shortMinutes: number;
-        threshold: number;
-        long: { burnRate: number };
-        short: { burnRate: number };
-        firing?: boolean;
-      }[];
-    };
-  };
+  requestPath: { burnRate: number | null } | null;
 }
 
 export interface BackendHistoryEvent {

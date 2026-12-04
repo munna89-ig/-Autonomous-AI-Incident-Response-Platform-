@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   checkBackendHealth,
   evaluateSloStream,
@@ -51,6 +51,12 @@ export function OperatorDashboard() {
   const [servicesOverride, setServicesOverride] = useState<
     Record<string, Partial<ServiceRecord>>
   >({});
+  const scenarioVersion = useRef(0);
+  const fixturePath = scenario.code === "F"
+    ? "simulated/demo-F.json"
+    : ["A", "B"].includes(scenario.code)
+      ? `simulated/scenario-${scenario.code}.compact.json`
+      : null;
   const [savingService, setSavingService] = useState<string | null>(null);
   const [activeStream, setActiveStream] = useState<string | null>(null);
   const [liveEval, setLiveEval] = useState<LiveSloEvaluation | null>(null);
@@ -130,6 +136,10 @@ export function OperatorDashboard() {
 
   function handleScenarioChange(nextId: string) {
     const next = SCENARIOS.find((s) => s.id === nextId) ?? SCENARIOS[0];
+    scenarioVersion.current++;
+    setLiveEval(null);
+    setActiveStream(null);
+    setLoadingFixture(false);
     setActiveScenarioId(next.id);
     setLifecycle(next.lifecycle);
     setRecoveryVerified(next.recoveryVerified);
@@ -172,6 +182,7 @@ export function OperatorDashboard() {
   }
 
   async function handleChangeServiceSlo(serviceId: string, target: number) {
+    const version = scenarioVersion.current;
     setSavingService(serviceId);
     if (serviceId === "gateway-edge") {
       setSloTarget(target);
@@ -185,7 +196,7 @@ export function OperatorDashboard() {
       if (serviceId === "gateway-edge" && activeStream) {
         try {
           const evaluated = await evaluateSloStream(activeStream, serviceId);
-          setLiveEval(evaluated);
+          if (version === scenarioVersion.current) setLiveEval(evaluated);
         } catch {
           // Live stream evaluation optional.
         }
@@ -196,7 +207,7 @@ export function OperatorDashboard() {
         "measured",
       );
       setToast(
-        `Saved to Supabase: ${serviceId} SLO = ${(target * 100).toFixed(1)}%`,
+        `Saved SLO target: ${serviceId} SLO = ${(target * 100).toFixed(1)}%`,
       );
     } catch {
       pushAudit(
@@ -217,16 +228,22 @@ export function OperatorDashboard() {
   }
 
   async function handleLoadSampleFixture() {
+    if (!fixturePath) return;
+    const version = scenarioVersion.current;
+    setLiveEval(null);
     setLoadingFixture(true);
     try {
-      const res = await loadFixturePath("simulated/scenario-A.compact.json");
+      const res = await loadFixturePath(fixturePath);
+      if (version !== scenarioVersion.current) return;
       setActiveStream(res.stream);
       try {
         const evaluated = await evaluateSloStream(res.stream, "gateway-edge");
+        if (version !== scenarioVersion.current) return;
         setLiveEval(evaluated);
       } catch {
         // Live evaluation optional.
       }
+      if (version !== scenarioVersion.current) return;
       pushAudit(
         "fixture.loaded",
         `Imported live fixture stream ${res.stream} via POST /fixtures/load.`,
@@ -234,6 +251,7 @@ export function OperatorDashboard() {
       );
       try {
         const history = await getAuditHistory(res.stream);
+        if (version !== scenarioVersion.current) return;
         if (history.length > 0) {
           setAuditLog((prev) => [
             ...history.map((h, i) => ({
@@ -250,12 +268,12 @@ export function OperatorDashboard() {
       } catch {
         // History fetch optional.
       }
-      setToast(`Loaded live fixture stream: ${res.stream}`);
+      if (version === scenarioVersion.current) setToast(`Loaded live fixture stream: ${res.stream}`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Backend unavailable";
-      setToast(`Fixture load failed (${msg})`);
+      if (version === scenarioVersion.current) setToast(`Fixture load failed (${msg})`);
     } finally {
-      setLoadingFixture(false);
+      if (version === scenarioVersion.current) setLoadingFixture(false);
     }
   }
 
@@ -353,6 +371,7 @@ export function OperatorDashboard() {
         onScenarioChange={handleScenarioChange}
         onRefreshBackend={() => void refreshBackend()}
         onLoadSampleFixture={() => void handleLoadSampleFixture()}
+        fixturePath={fixturePath}
         loadingFixture={loadingFixture}
       />
 
