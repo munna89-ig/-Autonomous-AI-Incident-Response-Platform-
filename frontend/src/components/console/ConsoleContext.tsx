@@ -58,6 +58,7 @@ function useConsoleState() {
   const [operatorEmail, setOperatorEmail] = useState<string | null>(null);
   const [operatorName, setOperatorName] = useState<string | null>(null);
   const [operatorTeamId, setOperatorTeamId] = useState<string | null>(null);
+  const [operatorAvatarUrl, setOperatorAvatarUrl] = useState<string | null>(null);
   const [sessionAuthenticated, setSessionAuthenticated] = useState(false);
   const [autonomy, setAutonomy] = useState<AutonomyLevel>("L1");
   const [killSwitchActive, setKillSwitchActive] = useState(false);
@@ -170,6 +171,7 @@ function useConsoleState() {
         setOperatorEmail(session.email);
         setOperatorName(session.name ?? null);
         setOperatorTeamId(session.teamId ?? null);
+        setOperatorAvatarUrl(session.avatarUrl ?? null);
         setSessionAuthenticated(Boolean(session.accessToken));
       }
       void refreshBackend();
@@ -451,6 +453,7 @@ function useConsoleState() {
     operatorEmail,
     operatorName,
     operatorTeamId,
+    operatorAvatarUrl,
     sessionAuthenticated,
     autonomy,
     killSwitchActive,

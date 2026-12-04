@@ -13,6 +13,9 @@ export const TOKENS = {
   reasoning: Symbol('ReasoningPort'),
   observability: Symbol('SelfObservability'),
   users: Symbol('UserRepository'),
+  passwordResets: Symbol('PasswordResetRepository'),
   hasher: Symbol('PasswordHasher'),
   tokens: Symbol('TokenService'),
+  authCrypto: Symbol('AuthCrypto'),
+  mailer: Symbol('TransactionalMailer'),
 } as const;

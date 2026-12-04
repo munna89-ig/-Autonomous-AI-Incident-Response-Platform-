@@ -5,6 +5,7 @@ import {
   EventRow,
   Notification,
   Outbox,
+  PasswordResetTokenRow,
   Receipt,
   TeamRow,
   UserRow,
@@ -13,10 +14,20 @@ import { PhaseOne1796256000000 } from '../../../../typeorm/migrations/initial-mi
 
 import { PhaseOneCatalog1796256001000 } from '../../../../typeorm/migrations/phase-one-catalog.js';
 import { UserAuthRbac1796256002000 } from '../../../../typeorm/migrations/user-auth-rbac.js';
+import { PasswordResetTokens1796256003000 } from '../../../../typeorm/migrations/password-reset-tokens.js';
 
 export function database(url = process.env.DATABASE_URL) {
   if (!url) throw new Error('Set DATABASE_URL before opening the event store');
   const target = new URL(url);
+  const decodedPassword = decodeURIComponent(target.password);
+  if (
+    /^<[A-Z0-9_\-\s]+>$/.test(decodedPassword) ||
+    /^\[[A-Z0-9_\-\s]+\]$/.test(decodedPassword)
+  ) {
+    throw new Error(
+      'DATABASE_URL in backend/.env still has an unreplaced placeholder password (e.g. <YOUR_PASSWORD>). Replace it with your actual Supabase/PostgreSQL password (without angle brackets, URL-encoding special characters like @, #, %, or :).',
+    );
+  }
   for (const key of target.searchParams.keys()) {
     if (key.startsWith('ssl'))
       throw new Error('Configure TLS using DATABASE_CA_FILE or DATABASE_SSL');
@@ -39,11 +50,20 @@ export function database(url = process.env.DATABASE_URL) {
           rejectUnauthorized: true,
           ...(ca && { ca: readFileSync(ca, 'utf8') }),
         },
-    entities: [EventRow, Receipt, Outbox, Notification, TeamRow, UserRow],
+    entities: [
+      EventRow,
+      Receipt,
+      Outbox,
+      Notification,
+      TeamRow,
+      UserRow,
+      PasswordResetTokenRow,
+    ],
     migrations: [
       PhaseOne1796256000000,
       PhaseOneCatalog1796256001000,
       UserAuthRbac1796256002000,
+      PasswordResetTokens1796256003000,
     ],
     migrationsTableName: 'cha_bagan_typeorm_migrations',
     synchronize: false,

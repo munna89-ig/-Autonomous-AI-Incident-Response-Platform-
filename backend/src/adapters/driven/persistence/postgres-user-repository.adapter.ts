@@ -1,5 +1,6 @@
 import type { DataSource } from 'typeorm';
 import {
+  type CreateUserRecord,
   isTeam,
   toUserRole,
   type User,
@@ -86,6 +87,66 @@ export class PostgresUserRepository implements UserRepository {
     await this.db.query(
       `UPDATE cha_bagan_ops.users SET last_login_at = $2, updated_at = $2 WHERE id::text = $1`,
       [id, at.toISOString()],
+    );
+  }
+
+  async create(record: CreateUserRecord): Promise<User> {
+    try {
+      const rows = (await this.db.query(
+        `INSERT INTO cha_bagan_ops.users (
+          id, full_name, email, password_hash, role, team_id, avatar_url,
+          is_active, last_login_at, created_at, updated_at
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+        RETURNING
+          id::text AS id,
+          full_name,
+          email,
+          password_hash,
+          role,
+          team_id,
+          avatar_url,
+          is_active,
+          last_login_at,
+          created_at,
+          updated_at`,
+        [
+          record.id,
+          record.fullName,
+          record.email,
+          record.passwordHash,
+          record.role,
+          record.teamId,
+          record.avatarUrl,
+          record.isActive,
+          record.lastLoginAt ? record.lastLoginAt.toISOString() : null,
+          record.createdAt.toISOString(),
+          record.updatedAt.toISOString(),
+        ],
+      )) as DbUserRow[];
+      if (!rows[0]) {
+        throw new Error('Failed to create user record');
+      }
+      return mapUser(rows[0]);
+    } catch (err) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code)
+          : '';
+      if (code === '23505') {
+        throw new Error('User with this email already exists (23505)');
+      }
+      throw err;
+    }
+  }
+
+  async updatePassword(
+    id: string,
+    passwordHash: string,
+    at: Date,
+  ): Promise<void> {
+    await this.db.query(
+      `UPDATE cha_bagan_ops.users SET password_hash = $2, updated_at = $3 WHERE id::text = $1`,
+      [id, passwordHash, at.toISOString()],
     );
   }
 }

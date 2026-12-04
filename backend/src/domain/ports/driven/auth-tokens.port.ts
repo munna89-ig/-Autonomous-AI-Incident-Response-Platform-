@@ -20,3 +20,9 @@ export interface TokenService {
   verify(token: string): AuthTokenClaims | null;
   revoke(token: string): void;
 }
+
+export interface AuthCryptoPort {
+  generateId(): string;
+  generateResetToken(): string;
+  hashToken(rawToken: string): string;
+}

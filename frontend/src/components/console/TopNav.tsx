@@ -15,6 +15,7 @@ import {
   LogOut,
   Power,
   RefreshCw,
+  Repeat,
   SlidersHorizontal,
   Siren,
   Upload,
@@ -256,9 +257,14 @@ export function TopNav() {
             label="Account"
             trigger={
               <span className="flex items-center gap-2 pr-1">
-                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#dfe7da] text-sm text-[var(--h-sage-deep)]">
-                  {name.slice(0, 1).toUpperCase()}
-                </span>
+                {c.operatorAvatarUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element -- user-supplied external avatar URL
+                  <img src={c.operatorAvatarUrl} alt="" className="h-8 w-8 rounded-full object-cover" />
+                ) : (
+                  <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#dfe7da] text-sm text-[var(--h-sage-deep)]">
+                    {name.slice(0, 1).toUpperCase()}
+                  </span>
+                )}
                 <span className="hidden text-left leading-tight xl:block">
                   <span className="block text-sm text-[var(--h-ink)]">{name}</span>
                   <span className="block text-[11px] text-[var(--h-ink-3)]">{c.role}</span>
@@ -274,6 +280,13 @@ export function TopNav() {
                   {c.operatorTeamId ? ` · ${c.operatorTeamId}` : ""}
                 </p>
                 <p className="text-xs text-[var(--h-ink-3)]">{c.bstClock}</p>
+                <Link
+                  href="/login?switch=1"
+                  className="h-chip inline-flex w-full items-center justify-center gap-1.5"
+                >
+                  <Repeat className="h-3.5 w-3.5" />
+                  Switch operator
+                </Link>
                 <button
                   type="button"
                   onClick={() => void c.signOut()}

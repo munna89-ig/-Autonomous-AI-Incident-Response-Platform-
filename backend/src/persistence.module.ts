@@ -1,5 +1,8 @@
 import { InAppNotifier } from './adapters/driven/notifications/in-app-notifier.adapter.js';
-import { gmailMailerFromEnv } from './adapters/driven/notifications/gmail-mailer.adapter.js';
+import {
+  gmailMailerFromEnv,
+  transactionalMailerFromEnv,
+} from './adapters/driven/notifications/gmail-mailer.adapter.js';
 import { Inject, Module, type OnApplicationShutdown } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { TOKENS } from './domain/ports/tokens.js';
@@ -11,8 +14,10 @@ import { SystemClock } from './adapters/driven/clock/system-clock.adapter.js';
 import { SimulatedGitOps } from './adapters/driven/remediation/simulated-gitops.adapter.js';
 import { LocalGitPrRemediation } from './adapters/driven/remediation/git-pr.adapter.js';
 import { PostgresUserRepository } from './adapters/driven/persistence/postgres-user-repository.adapter.js';
+import { PostgresPasswordResetRepository } from './adapters/driven/persistence/postgres-password-reset.adapter.js';
 import { BcryptPasswordHasher } from './adapters/driven/auth/bcrypt-password-hasher.adapter.js';
 import { HmacTokenService } from './adapters/driven/auth/hmac-token.adapter.js';
+import { NodeAuthCrypto } from './adapters/driven/auth/node-crypto.adapter.js';
 import { adapterConfig } from './config/config.loader.js';
 
 @Module({
@@ -56,8 +61,18 @@ import { adapterConfig } from './config/config.loader.js';
       inject: [DataSource],
       useFactory: (db: DataSource) => new PostgresUserRepository(db),
     },
+    {
+      provide: TOKENS.passwordResets,
+      inject: [DataSource],
+      useFactory: (db: DataSource) => new PostgresPasswordResetRepository(db),
+    },
     { provide: TOKENS.hasher, useFactory: () => new BcryptPasswordHasher() },
     { provide: TOKENS.tokens, useFactory: () => new HmacTokenService() },
+    { provide: TOKENS.authCrypto, useFactory: () => new NodeAuthCrypto() },
+    {
+      provide: TOKENS.mailer,
+      useFactory: () => transactionalMailerFromEnv(),
+    },
   ],
   exports: [
     DataSource,
@@ -68,8 +83,11 @@ import { adapterConfig } from './config/config.loader.js';
     TOKENS.clock,
     TOKENS.remediation,
     TOKENS.users,
+    TOKENS.passwordResets,
     TOKENS.hasher,
     TOKENS.tokens,
+    TOKENS.authCrypto,
+    TOKENS.mailer,
   ],
 })
 export class PersistenceModule implements OnApplicationShutdown {

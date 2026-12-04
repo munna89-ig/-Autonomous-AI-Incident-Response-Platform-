@@ -74,6 +74,7 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
             backendRole: result.user.role,
             userId: result.user.id,
             teamId: result.user.teamId,
+            avatarUrl: result.user.avatarUrl,
           },
           remember,
         );
