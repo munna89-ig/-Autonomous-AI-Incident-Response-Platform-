@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useSyncExternalStore, type ReactNode } from "react";
 import Link from "next/link";
 import { Check, Moon, Sun } from "lucide-react";
 import type { PasswordStrengthResult } from "@/lib/auth";
@@ -8,6 +8,7 @@ import type { PasswordStrengthResult } from "@/lib/auth";
 const BG_IMAGE_URL =
   "https://teabazarbd.com/wp-content/uploads/2024/03/Untitled-design-81.jpg.webp";
 const AUTH_THEME_KEY = "cha_bagan_auth_dark_card";
+const AUTH_THEME_EVENT = "cha-bagan-auth-theme-change";
 
 export function TeaLeafMark({ className = "h-8 w-8" }: { className?: string }) {
   return (
@@ -36,20 +37,41 @@ export function TeaLeafMark({ className = "h-8 w-8" }: { className?: string }) {
   );
 }
 
+function subscribeTheme(onStoreChange: () => void): () => void {
+  if (typeof window === "undefined") return () => undefined;
+  const handler = () => onStoreChange();
+  window.addEventListener("storage", handler);
+  window.addEventListener(AUTH_THEME_EVENT, handler);
+  return () => {
+    window.removeEventListener("storage", handler);
+    window.removeEventListener(AUTH_THEME_EVENT, handler);
+  };
+}
+
+function getThemeSnapshot(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.localStorage.getItem(AUTH_THEME_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function getServerThemeSnapshot(): boolean {
+  return false;
+}
+
 export function useAuthCardTheme(): [boolean, (dark: boolean) => void] {
-  const [darkCard, setDarkCardState] = useState<boolean>(() => {
-    if (typeof window === "undefined") return false;
-    try {
-      return window.localStorage.getItem(AUTH_THEME_KEY) === "1";
-    } catch {
-      return false;
-    }
-  });
+  const darkCard = useSyncExternalStore(
+    subscribeTheme,
+    getThemeSnapshot,
+    getServerThemeSnapshot,
+  );
 
   function setDarkCard(dark: boolean) {
-    setDarkCardState(dark);
     try {
       window.localStorage.setItem(AUTH_THEME_KEY, dark ? "1" : "0");
+      window.dispatchEvent(new Event(AUTH_THEME_EVENT));
     } catch {
       // Ignore storage failures.
     }
@@ -104,7 +126,7 @@ export function PasswordStrengthMeter({
   ];
 
   return (
-    <div className="space-y-2 pt-1">
+    <div className="space-y-1.5 pt-1.5">
       <div className="flex items-center justify-between gap-2">
         <div className="grid flex-1 grid-cols-4 gap-1.5">
           {[1, 2, 3, 4].map((segment) => (
@@ -129,27 +151,29 @@ export function PasswordStrengthMeter({
         )}
       </div>
 
-      <div className="flex flex-wrap gap-1.5">
-        {rules.map((r) => (
-          <span
-            key={r.label}
-            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium transition-colors ${
-              r.ok
-                ? darkCard
-                  ? "bg-emerald-500/20 text-emerald-200 border border-emerald-400/30"
-                  : "bg-emerald-100/90 text-emerald-800 border border-emerald-300/70"
-                : darkCard
-                  ? "bg-white/5 text-zinc-400 border border-white/10"
-                  : "bg-white/60 text-slate-500 border border-slate-300/70"
-            }`}
-          >
-            <Check
-              className={`h-2.5 w-2.5 ${r.ok ? "opacity-100" : "opacity-30"}`}
-            />
-            {r.label}
-          </span>
-        ))}
-      </div>
+      {!strength.isValid && (
+        <div className="flex flex-wrap gap-1.5">
+          {rules.map((r) => (
+            <span
+              key={r.label}
+              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium transition-colors ${
+                r.ok
+                  ? darkCard
+                    ? "border border-emerald-400/30 bg-emerald-500/20 text-emerald-200"
+                    : "border border-emerald-300/70 bg-emerald-100/90 text-emerald-800"
+                  : darkCard
+                    ? "border border-white/10 bg-white/5 text-zinc-400"
+                    : "border border-slate-300/70 bg-white/60 text-slate-500"
+              }`}
+            >
+              <Check
+                className={`h-2.5 w-2.5 ${r.ok ? "opacity-100" : "opacity-30"}`}
+              />
+              {r.label}
+            </span>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -188,7 +212,7 @@ export function AuthShell({
 
       {/* Top Navigation / Brand Header */}
       <header className="relative z-10 mx-auto flex w-full max-w-7xl items-center justify-between px-6 pt-5 sm:px-10">
-        <Link href="/login" className="flex items-center gap-3 group">
+        <Link href="/login" className="group flex items-center gap-3">
           <TeaLeafMark className="h-10 w-10 drop-shadow-sm transition-transform group-hover:scale-105" />
           <div>
             <div className="text-xl leading-none font-bold tracking-tight text-slate-900">
@@ -237,11 +261,11 @@ export function AuthShell({
 
       {/* Main Split Content */}
       <main className="relative z-10 mx-auto flex w-full max-w-7xl flex-1 items-center px-6 py-8 sm:px-10">
-        <div className="grid w-full items-center gap-8 lg:grid-cols-12">
+        <div className="grid w-full items-center gap-10 lg:grid-cols-12">
           <section className="lg:col-span-6">{hero}</section>
           <section className="flex justify-center lg:col-span-6 lg:justify-end">
             <div
-              className={`relative w-full ${cardMaxWidth} overflow-hidden rounded-[28px] border p-7 transition-colors duration-300 sm:p-8 ${
+              className={`relative w-full ${cardMaxWidth} overflow-hidden rounded-[28px] border p-7 transition-colors duration-300 sm:p-9 ${
                 darkCard
                   ? "liquid-glass-dark-card border-white/20 text-white"
                   : "liquid-glass-light-card border-white/80 text-slate-900"
