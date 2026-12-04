@@ -47,7 +47,7 @@ cd backend && npm run start:prod
 cd backend && npm run worker
 
 # Terminal 3 — Next.js Operator Web UI (:3001)
-cd frontend && npm ci && PORT=3001 npm run dev
+cd frontend && npm ci && npm run dev   # always :3001, so it never takes the API port
 ```
 
 Open **`http://localhost:3001`** (Login & Single-Pane Operator Dashboard).
