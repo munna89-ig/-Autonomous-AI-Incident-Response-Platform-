@@ -17,6 +17,7 @@ import { PostgresUserRepository } from './adapters/driven/persistence/postgres-u
 import { PostgresPasswordResetRepository } from './adapters/driven/persistence/postgres-password-reset.adapter.js';
 import { BcryptPasswordHasher } from './adapters/driven/auth/bcrypt-password-hasher.adapter.js';
 import { HmacTokenService } from './adapters/driven/auth/hmac-token.adapter.js';
+import { FixtureCachingStore } from './adapters/driven/persistence/fixture-cache-store.adapter.js';
 import { PostgresTokenRevocationStore } from './adapters/driven/persistence/postgres-token-revocation.adapter.js';
 import { NodeAuthCrypto } from './adapters/driven/auth/node-crypto.adapter.js';
 import { adapterConfig } from './config/config.loader.js';
@@ -27,7 +28,8 @@ import { adapterConfig } from './config/config.loader.js';
     {
       provide: TOKENS.auditStore,
       inject: [DataSource],
-      useFactory: (db: DataSource) => new PostgresStore(db),
+      useFactory: (db: DataSource) =>
+        new FixtureCachingStore(new PostgresStore(db)),
     },
     {
       provide: TOKENS.queue,

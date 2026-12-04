@@ -25,6 +25,14 @@ const DURATION_SEC = Math.max(2, Number(process.env.DURATION_SEC) || 10);
 const TIMEOUT_MS = Math.max(1000, Number(process.env.TIMEOUT_MS) || 15_000);
 const FIXTURE_PATH = process.env.LOAD_FIXTURE ?? 'simulated/demo-A.json';
 let authToken = process.env.AUTH_TOKEN?.trim() || '';
+/** Optional: also write the machine-readable result here (used by the dashboard's Tests page). */
+const RESULT_FILE = process.env.LOAD_RESULT_FILE?.trim() || '';
+
+async function writeResult(result) {
+  if (!RESULT_FILE) return;
+  const { writeFile } = await import('node:fs/promises');
+  await writeFile(RESULT_FILE, JSON.stringify(result, null, 2), 'utf8');
+}
 
 /** Identity for write requests: Bearer token (explicit or auto-logged-in), else operator headers. */
 function writeHeaders(idempotencyKey) {
@@ -301,6 +309,7 @@ async function main() {
   const health = await timedFetch('/healthz');
   if (!health.ok) {
     console.error(`Preflight failed: GET ${API_URL}/healthz returned status ${health.status} (${health.error ?? ''})`);
+    await writeResult({ target: API_URL, passed: false, totalErrors: 1, stages: [], preflightError: `GET /healthz returned ${health.status}` });
     process.exit(1);
   }
   await ensureAuthToken();
@@ -362,6 +371,22 @@ async function main() {
   }
 
   const totalErrors = stages.reduce((sum, s) => sum + s.errorCount, 0);
+  await writeResult({
+    target: API_URL,
+    concurrency: CONCURRENCY,
+    durationSec: DURATION_SEC,
+    finishedAt: new Date().toISOString(),
+    passed: totalErrors === 0,
+    totalErrors,
+    stages,
+    meta: meta
+      ? {
+          platformSlo: meta.platformSlo ?? null,
+          queueDepth: meta.worker?.queueDepth ?? null,
+          alertsFiring: (meta.alerts ?? []).filter((a) => a.state === 'FIRING').map((a) => a.id),
+        }
+      : null,
+  });
   if (totalErrors > 0) {
     console.error(`\nFAILED: ${totalErrors} error(s) observed under load.`);
     process.exit(1);

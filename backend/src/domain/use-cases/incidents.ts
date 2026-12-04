@@ -45,6 +45,12 @@ export interface IncidentDeps {
   clock: Clock;
   changes?: ChangeEventQuery;
   reasoning?: Reasoning;
+  /**
+   * When given, the automatic first agent run is handed to this scheduler and
+   * the incident is returned as soon as it is persisted, so opening never
+   * waits on a remote model. Without it the run happens inline.
+   */
+  defer?: (task: () => Promise<unknown>) => void;
 }
 
 export interface IncidentOptions {
@@ -345,16 +351,29 @@ export async function openIncident(
         },
       });
     }
-    const agentRes = await runAgentAndPersist(
-      { store: deps.store, clock: deps.clock, reasoning: deps.reasoning },
-      {
-        incidentId: id,
-        service: analysis.blastRadius.origin ?? sloPolicy.service,
-        autonomy,
-        evidence: agentEvidence,
-        idempotencyKey: `auto-${id}`,
-      },
-    );
+    const runAgent = () =>
+      runAgentAndPersist(
+        { store: deps.store, clock: deps.clock, reasoning: deps.reasoning! },
+        {
+          incidentId: id,
+          service: analysis.blastRadius.origin ?? sloPolicy.service,
+          autonomy,
+          evidence: agentEvidence,
+          idempotencyKey: `auto-${id}`,
+        },
+      );
+    if (deps.defer) {
+      deps.defer(runAgent);
+      return {
+        replayed: false,
+        created: true,
+        result: {
+          ...stored,
+          agentRun: { runId: `auto-${id}`, status: 'started' },
+        } as Fields,
+      };
+    }
+    const agentRes = await runAgent();
     return {
       replayed: false,
       created: true,
@@ -368,7 +387,7 @@ export async function openIncident(
           promptInjectionsFlagged: agentRes.promptInjections.length,
           reusedCorrectionIds: agentRes.reusedCorrectionIds,
         },
-      },
+      } as Fields,
     };
   }
 

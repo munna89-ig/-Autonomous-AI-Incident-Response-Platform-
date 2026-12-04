@@ -12,6 +12,14 @@ import { LlmCircuitBreakerReasoningAdapter } from './adapters/driven/reasoning/l
  * Swapping between `rules`, `llm` (with Circuit Breaker + Rules fallback),
  * and `fault` requires zero code changes.
  */
+/**
+ * One shared instance per configuration, so the LLM circuit breaker and its
+ * concurrency cap apply across all requests. (A new instance per request reset
+ * the breaker every time and let bursts hit the model unbounded.) The fault
+ * adapter replays a scripted sequence, so it stays per call.
+ */
+const shared = new Map<string, Reasoning>();
+
 export function buildReasoningAdapter(
   override?: 'rules' | 'llm' | 'fault',
 ): Reasoning {
@@ -20,6 +28,31 @@ export function buildReasoningAdapter(
   if (mode === 'fault') {
     return new FaultReasoningAdapter(cfg.faultFixture);
   }
+  const key = JSON.stringify([
+    mode,
+    mode === 'llm'
+      ? [
+          cfg.llmApiKey,
+          cfg.llmModel,
+          cfg.llmTimeoutMs,
+          cfg.llmBreakerFailures,
+          cfg.llmBreakerCooldownMs,
+          cfg.llmMaxConcurrent,
+          cfg.llmRetryBudget,
+        ]
+      : null,
+  ]);
+  const existing = shared.get(key);
+  if (existing) return existing;
+  const created = createReasoningAdapter(mode, cfg);
+  shared.set(key, created);
+  return created;
+}
+
+function createReasoningAdapter(
+  mode: string,
+  cfg: ReturnType<typeof agentConfig>,
+): Reasoning {
   if (mode === 'llm') {
     return new LlmCircuitBreakerReasoningAdapter({
       apiKey: cfg.llmApiKey,

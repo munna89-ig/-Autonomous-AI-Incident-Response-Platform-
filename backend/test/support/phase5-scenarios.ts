@@ -14,6 +14,7 @@ import {
 import type { CommandName } from '../../src/domain/incident/commands.js';
 import type { SafetyPolicy } from '../../src/domain/safety-chain/guards.js';
 import { MemoryStore } from './memory-store.js';
+import type { IncidentDeps } from '../../src/domain/use-cases/incidents.js';
 import {
   accessLog,
   edgeRows,
@@ -180,10 +181,13 @@ export function scenarioG() {
 }
 
 /** Real use cases over the in-memory event store with the Postgres idempotency rules. */
-export function harness(now = '2026-12-04T12:00:00Z') {
+export function harness(
+  now = '2026-12-04T12:00:00Z',
+  extra: Pick<IncidentDeps, 'reasoning' | 'defer'> = {},
+) {
   const store = new MemoryStore();
   const clock = { now: () => new Date(now) };
-  const deps = { store, clock };
+  const deps: IncidentDeps = { store, clock, ...extra };
   const options = {
     sloPolicy: async (service?: string) => {
       if (service && !(service in SERVICES)) throw new Error('unknown');

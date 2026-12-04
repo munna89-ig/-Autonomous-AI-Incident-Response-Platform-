@@ -6,6 +6,7 @@ import {
   HttpCode,
   HttpException,
   Inject,
+  Logger,
   Optional,
   Param,
   Patch,
@@ -52,6 +53,27 @@ import {
   type RequestIdentity,
 } from '../auth-context.js';
 import { evidenceLink } from './attribution.controller.js';
+import { flightKey, singleFlight } from '../single-flight.js';
+import { LatencyBudgetReasoning } from '../../../driven/reasoning/latency-budget.adapter.js';
+
+/** Same route, key, caller and body: safe to share one in-flight execution. */
+const dedupeKey = (
+  route: string,
+  headers: H,
+  body: unknown,
+  identity: RequestIdentity,
+) => {
+  const key = headers['idempotency-key'];
+  return typeof key === 'string' && key
+    ? flightKey([
+        route,
+        key,
+        identity.actorUserId ?? identity.actor ?? null,
+        identity.operatorRole ?? null,
+        body ?? null,
+      ])
+    : null;
+};
 
 const COMMANDS: readonly CommandName[] = [
   'attribution-decision',
@@ -116,7 +138,20 @@ export class IncidentsController {
       store: this.store,
       clock: this.clock,
       changes: this.changes,
-      reasoning: buildReasoningAdapter() ?? this.reasoning,
+      // Opening an incident waits for the first agent run, so cap model wait time.
+      reasoning: new LatencyBudgetReasoning(
+        buildReasoningAdapter(),
+        Number(process.env.OPEN_AGENT_LLM_BUDGET_MS) || 6000,
+      ),
+      // The first agent run is persisted in its own stream; don't hold the response for it.
+      defer: (task: () => Promise<unknown>) => {
+        void task().catch((err: unknown) =>
+          Logger.error(
+            `Automatic agent run failed: ${err instanceof Error ? err.message : String(err)}`,
+            'IncidentsController',
+          ),
+        );
+      },
     };
   }
 
@@ -139,20 +174,24 @@ export class IncidentsController {
       this.users,
       this.tokens,
     );
-    const out = await openIncident(
-      this.deps(),
-      request(headers, body, identity),
-      {
-      sloPolicy: (service) => resolveSloPolicy(this.catalog, service),
-      catalog: await attributionCatalog(this.catalog),
-      attribution: attributionConfig(),
-      safety: recovery.safety,
-      levels: recovery.levels,
-      defaultAutonomy: recovery.defaultAutonomy,
-      link: evidenceLink,
-    }).catch(rethrow);
-    res.status(out.created ? 201 : 200);
-    return out.result;
+    const { value: out, joined } = await singleFlight(
+      dedupeKey('open', headers, body, identity),
+      async () =>
+        openIncident(this.deps(), request(headers, body, identity), {
+          sloPolicy: (service) => resolveSloPolicy(this.catalog, service),
+          catalog: await attributionCatalog(this.catalog),
+          attribution: attributionConfig(),
+          safety: recovery.safety,
+          levels: recovery.levels,
+          defaultAutonomy: recovery.defaultAutonomy,
+          link: evidenceLink,
+        }),
+    ).catch(rethrow);
+    // A duplicate that joined the first request is a replay of it.
+    res.status(out.created && !joined ? 201 : 200);
+    return joined && out.result && typeof out.result === 'object'
+      ? { ...out.result, replayed: true }
+      : out.result;
   }
 
   @Get() async list(
@@ -175,7 +214,9 @@ export class IncidentsController {
         const events = grouped.get(r.stream);
         if (!events?.length) return null;
         try {
-          return project(r.stream.slice(INCIDENT_PREFIX.length), events) ?? null;
+          return (
+            project(r.stream.slice(INCIDENT_PREFIX.length), events) ?? null
+          );
         } catch {
           return null;
         }
@@ -183,9 +224,10 @@ export class IncidentsController {
     } else {
       views = await Promise.all(
         rows.map((r) =>
-          readIncident(this.store, r.stream.slice(INCIDENT_PREFIX.length)).catch(
-            () => null,
-          ),
+          readIncident(
+            this.store,
+            r.stream.slice(INCIDENT_PREFIX.length),
+          ).catch(() => null),
         ),
       );
     }
@@ -258,7 +300,11 @@ export class IncidentsController {
       const mappedBody =
         cmd === 'reopen'
           ? { reason, idempotencyKey: obj.idempotencyKey }
-          : { decision: 'reject', note: reason, idempotencyKey: obj.idempotencyKey };
+          : {
+              decision: 'reject',
+              note: reason,
+              idempotencyKey: obj.idempotencyKey,
+            };
       const out = await commandIncident(
         this.deps(),
         cmd,
@@ -290,12 +336,18 @@ export class IncidentsController {
       this.users,
       this.tokens,
     );
-    const out = await executeAction(
-      { store: this.store, clock: this.clock, gateway: this.gateway },
-      id,
-      request(headers, body, identity),
+    const { value: out, joined } = await singleFlight(
+      dedupeKey(`execute:${id}`, headers, body, identity),
+      () =>
+        executeAction(
+          { store: this.store, clock: this.clock, gateway: this.gateway },
+          id,
+          request(headers, body, identity),
+        ),
     ).catch(rethrow);
-    return out.result;
+    return joined && out.result && typeof out.result === 'object'
+      ? { ...out.result, replayed: true }
+      : out.result;
   }
 
   /** Phase 6: verify recovery from a post-action telemetry stream (R12). */

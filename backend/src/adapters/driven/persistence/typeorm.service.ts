@@ -17,6 +17,19 @@ import { UserAuthRbac1796256002000 } from '../../../../typeorm/migrations/user-a
 import { PasswordResetTokens1796256003000 } from '../../../../typeorm/migrations/password-reset-tokens.js';
 import { RevokedTokens1796256004000 } from '../../../../typeorm/migrations/revoked-tokens.js';
 
+/**
+ * Supabase's session pooler (port 5432 on *.pooler.supabase.com) caps clients
+ * per project (15 on small plans) and rejects the rest with EMAXCONNSESSION,
+ * which surfaced as HTTP 500s under load. API and worker share that cap, so
+ * default each to 6 there; extra requests then queue in the pool instead.
+ */
+function defaultPoolMax(target: URL): number {
+  const sessionPooler =
+    target.hostname.endsWith('.pooler.supabase.com') &&
+    (target.port === '' || target.port === '5432');
+  return sessionPooler ? 6 : 20;
+}
+
 export function database(url = process.env.DATABASE_URL) {
   if (!url) throw new Error('Set DATABASE_URL before opening the event store');
   const target = new URL(url);
@@ -71,7 +84,13 @@ export function database(url = process.env.DATABASE_URL) {
     synchronize: false,
     installExtensions: false,
     extra: {
-      max: Math.min(Math.max(Number(process.env.DATABASE_POOL_MAX) || 20, 2), 100),
+      max: Math.min(
+        Math.max(
+          Number(process.env.DATABASE_POOL_MAX) || defaultPoolMax(target),
+          2,
+        ),
+        100,
+      ),
       idleTimeoutMillis: 30_000,
       connectionTimeoutMillis: 10_000,
       statement_timeout: 15_000,
