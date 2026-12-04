@@ -1,6 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { useRouter } from "next/navigation";
 import {
   checkBackendHealth,
@@ -24,20 +32,14 @@ import type {
   BackendHealth,
   IncidentStatus,
   OperatorRole,
+  ScenarioDataset,
   ServiceRecord,
 } from "@/lib/types";
-import { AttributionBlastPanel } from "./AttributionBlastPanel";
-import { HarborOverview, SECTION_IDS } from "./HarborOverview";
 import {
   clearStoredSession,
   logoutWithBackend,
   readStoredSession,
 } from "@/lib/auth";
-import { LiveIncidentPanel } from "./LiveIncidentPanel";
-import { RemediationSafetyPanel } from "./RemediationSafetyPanel";
-import { SloBurnPanel } from "./SloBurnPanel";
-import { TopControlBar } from "./TopControlBar";
-import { TrajectoryAuditPanel } from "./TrajectoryAuditPanel";
 
 const INITIAL_HEALTH: BackendHealth = {
   alive: false,
@@ -47,7 +49,8 @@ const INITIAL_HEALTH: BackendHealth = {
   message: "Probing backend /healthz and /readyz...",
 };
 
-export function OperatorDashboard() {
+/** Everything the console pages share. State lives in the layout, so it survives navigation. */
+function useConsoleState() {
   const router = useRouter();
   const [health, setHealth] = useState<BackendHealth>(INITIAL_HEALTH);
   const [bstClock, setBstClock] = useState<string>("UTC+6 (BST)");
@@ -60,7 +63,7 @@ export function OperatorDashboard() {
   const [killSwitchActive, setKillSwitchActive] = useState(false);
 
   const [activeScenarioId, setActiveScenarioId] = useState(SCENARIOS[0].id);
-  const scenario =
+  const scenario: ScenarioDataset =
     SCENARIOS.find((s) => s.id === activeScenarioId) ?? SCENARIOS[0];
 
   const [sloTarget, setSloTarget] = useState<number>(0.999);
@@ -68,11 +71,12 @@ export function OperatorDashboard() {
     Record<string, Partial<ServiceRecord>>
   >({});
   const scenarioVersion = useRef(0);
-  const fixturePath = scenario.code === "F"
-    ? "simulated/demo-F.json"
-    : ["A", "B"].includes(scenario.code)
-      ? `simulated/scenario-${scenario.code}.compact.json`
-      : null;
+  const fixturePath =
+    scenario.code === "F"
+      ? "simulated/demo-F.json"
+      : ["A", "B"].includes(scenario.code)
+        ? `simulated/scenario-${scenario.code}.compact.json`
+        : null;
   const [savingService, setSavingService] = useState<string | null>(null);
   const [activeStream, setActiveStream] = useState<string | null>(null);
   const [liveEval, setLiveEval] = useState<LiveSloEvaluation | null>(null);
@@ -80,9 +84,7 @@ export function OperatorDashboard() {
     null,
   );
   const [runningAgent, setRunningAgent] = useState(false);
-  const [lifecycle, setLifecycle] = useState<IncidentStatus>(
-    scenario.lifecycle,
-  );
+  const [lifecycle, setLifecycle] = useState<IncidentStatus>(scenario.lifecycle);
   const [recoveryVerified, setRecoveryVerified] = useState<boolean>(
     scenario.recoveryVerified,
   );
@@ -178,7 +180,14 @@ export function OperatorDashboard() {
     };
   }, [refreshBackend]);
 
-  function handleScenarioChange(nextId: string) {
+  // Toasts dismiss themselves.
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 4500);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  function changeScenario(nextId: string) {
     const next = SCENARIOS.find((s) => s.id === nextId) ?? SCENARIOS[0];
     scenarioVersion.current++;
     setLiveEval(null);
@@ -191,10 +200,10 @@ export function OperatorDashboard() {
     setAttributionConfirmed(false);
     setTakenOver(false);
     setAuditLog(next.initialAudit);
-    setToast(`Loaded Scenario ${next.code}: ${next.name}`);
+    setToast(`Scenario ${next.code} loaded`);
   }
 
-  async function handleToggleKillSwitch() {
+  async function toggleKillSwitch() {
     const nextActive = !killSwitchActive;
     setKillSwitchActive(nextActive);
     setAutonomy(nextActive ? "L0" : "L1");
@@ -217,18 +226,18 @@ export function OperatorDashboard() {
         "Kill Switch activated: dropped all incidents to L0 Observe within 1 step and halted agent execution.",
         "implemented",
       );
-      setToast("KILL SWITCH ENGAGED — Autonomy forced to L0 Observe.");
+      setToast("Kill switch engaged · autonomy L0");
     } else {
       pushAudit(
         "kill_switch.released",
         "Kill Switch released by operator; autonomy restored to L1 Suggest.",
         "implemented",
       );
-      setToast("Kill Switch released — Autonomy set to L1 Suggest.");
+      setToast("Kill switch released · autonomy L1");
     }
   }
 
-  async function handleRunLiveAgent(adapter: "llm" | "rules" | "fault") {
+  async function runAgent(adapter: "llm" | "rules" | "fault") {
     setRunningAgent(true);
     try {
       const evidence = scenario.attribution.evidenceLinks.map((ev) => ({
@@ -256,9 +265,7 @@ export function OperatorDashboard() {
         `Live Phase 7 agent run ${res.runId} (${res.adapter.adapter}) -> ${res.outcome} (${res.trajectory.length} steps, ${res.promptInjections.length} prompt injections flagged).`,
         "measured",
       );
-      setToast(
-        `Agent run ${res.runId} finished: ${res.outcome} via ${res.adapter.adapter}`,
-      );
+      setToast(`Agent run ${res.outcome}`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Agent run failed";
       setToast(`Agent run error: ${msg}`);
@@ -267,22 +274,16 @@ export function OperatorDashboard() {
     }
   }
 
-  function handleAutonomyChange(level: AutonomyLevel) {
+  function changeAutonomy(level: AutonomyLevel) {
     if (killSwitchActive && level !== "L0") return;
     setAutonomy(level);
-    pushAudit(
-      "autonomy.changed",
-      `Operator set autonomy level to ${level}.`,
-      "implemented",
-    );
+    pushAudit("autonomy.changed", `Operator set autonomy level to ${level}.`, "implemented");
   }
 
-  async function handleChangeServiceSlo(serviceId: string, target: number) {
+  async function changeServiceSlo(serviceId: string, target: number) {
     const version = scenarioVersion.current;
     setSavingService(serviceId);
-    if (serviceId === "gateway-edge") {
-      setSloTarget(target);
-    }
+    if (serviceId === "gateway-edge") setSloTarget(target);
     setServicesOverride((prev) => ({
       ...prev,
       [serviceId]: { ...(prev[serviceId] ?? {}), objective: target },
@@ -302,28 +303,20 @@ export function OperatorDashboard() {
         `Persisted ${serviceId} SLO override to ${(target * 100).toFixed(1)}% via PATCH /slo/${serviceId}; burn rates recomputed live without re-ingesting.`,
         "measured",
       );
-      setToast(
-        `Saved SLO target: ${serviceId} SLO = ${(target * 100).toFixed(1)}%`,
-      );
+      setToast(`${serviceId} SLO ${(target * 100).toFixed(1)}% saved`);
     } catch {
       pushAudit(
         "slo.objective_recomputed",
         `Recomputed ${serviceId} burn ladder and budget for ${(target * 100).toFixed(1)}% target locally.`,
         "simulated",
       );
-      setToast(
-        `Recomputed ${serviceId} SLO = ${(target * 100).toFixed(1)}% (offline fallback)`,
-      );
+      setToast(`${serviceId} SLO ${(target * 100).toFixed(1)}% (offline)`);
     } finally {
       setSavingService(null);
     }
   }
 
-  async function handleChangeSloTarget(target: number) {
-    await handleChangeServiceSlo("gateway-edge", target);
-  }
-
-  async function handleLoadSampleFixture() {
+  async function loadFixture() {
     if (!fixturePath) return;
     const version = scenarioVersion.current;
     setLiveEval(null);
@@ -354,9 +347,7 @@ export function OperatorDashboard() {
               const seq = h.version ?? h.seq ?? i + 1;
               return {
                 id: `LIVE-${seq}`,
-                timestampBst: h.recordedAt
-                  ? formatBst(new Date(h.recordedAt))
-                  : formatBst(),
+                timestampBst: h.recordedAt ? formatBst(new Date(h.recordedAt)) : formatBst(),
                 actor: "postgres.event_store",
                 eventType: h.type,
                 summary: `Persisted stream event #${seq} (${res.stream})`,
@@ -369,7 +360,7 @@ export function OperatorDashboard() {
       } catch {
         // History fetch optional.
       }
-      if (version === scenarioVersion.current) setToast(`Loaded live fixture stream: ${res.stream}`);
+      if (version === scenarioVersion.current) setToast("Live fixture loaded");
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Backend unavailable";
       if (version === scenarioVersion.current) setToast(`Fixture load failed (${msg})`);
@@ -378,7 +369,7 @@ export function OperatorDashboard() {
     }
   }
 
-  function handleConfirmAttribution() {
+  function confirmAttribution() {
     setAttributionConfirmed(true);
     pushAudit(
       "attribution.confirmed",
@@ -387,7 +378,7 @@ export function OperatorDashboard() {
     );
   }
 
-  function handleApprovePlan() {
+  function approvePlan() {
     setLifecycle("VERIFYING");
     setRecoveryVerified(true);
     pushAudit(
@@ -396,22 +387,16 @@ export function OperatorDashboard() {
       "simulated",
       `approve-${scenario.id}-${role.toLowerCase()}`,
     );
-    setToast(
-      "Plan approved -> GitOps Revert PR verified. Incident is now eligible for human-only closure.",
-    );
+    setToast("Plan approved · recovery verified");
   }
 
-  function handleRejectPlan() {
+  function rejectPlan() {
     setLifecycle("ESCALATED");
-    pushAudit(
-      "remediation.rejected",
-      "Operator rejected proposed plan and escalated incident.",
-      "implemented",
-    );
-    setToast("Plan rejected — incident transitioned to ESCALATED.");
+    pushAudit("remediation.rejected", "Operator rejected proposed plan and escalated incident.", "implemented");
+    setToast("Plan rejected · escalated");
   }
 
-  function handleTakeOver() {
+  function takeOver() {
     const next = !takenOver;
     setTakenOver(next);
     if (next) setAutonomy("L0");
@@ -424,7 +409,7 @@ export function OperatorDashboard() {
     );
   }
 
-  function handleCloseIncident() {
+  function closeIncident() {
     if (!recoveryVerified) return;
     setLifecycle("RESOLVED");
     pushAudit(
@@ -432,164 +417,87 @@ export function OperatorDashboard() {
       "Human-only closure recorded after recovery_verified=true; total error budget consumption logged.",
       "implemented",
     );
-    setToast("Incident closed by human operator (RESOLVED).");
+    setToast("Incident resolved");
   }
 
-  async function handleSignOut() {
+  async function signOut() {
     const token = readStoredSession()?.accessToken;
     await logoutWithBackend(token);
     clearStoredSession();
     router.replace("/login");
   }
 
-  const effectiveServices: ServiceRecord[] = scenario.services.map((svc) => {
+  const services: ServiceRecord[] = scenario.services.map((svc) => {
     const merged = {
       ...svc,
       ...(servicesOverride[svc.id] ?? {}),
       ...(svc.id === "gateway-edge" ? { objective: sloTarget } : {}),
     };
     const errorBudget = Math.max(1e-6, 1 - merged.objective);
-    const dynamicBurn5m = Number((merged.errorRate / errorBudget).toFixed(2));
-    const dynamicBurn1h = Number((dynamicBurn5m * (5 / 60)).toFixed(2));
-    const dynamicBudget = computeBudgetRemainingPct(
-      merged.errorRate,
-      merged.objective,
-    );
+    const burn5m = Number((merged.errorRate / errorBudget).toFixed(2));
     return {
       ...merged,
-      burnRate5m: dynamicBurn5m,
-      burnRate1h: dynamicBurn1h,
-      budgetRemainingPct: dynamicBudget,
+      burnRate5m: burn5m,
+      burnRate1h: Number((burn5m * (5 / 60)).toFixed(2)),
+      budgetRemainingPct: computeBudgetRemainingPct(merged.errorRate, merged.objective),
     };
   });
 
-  return (
-    <div className="harbor min-h-screen pb-24">
-      <TopControlBar
-        health={health}
-        bstClock={bstClock}
-        role={role}
-        onRoleChange={setRole}
-        autonomy={autonomy}
-        onAutonomyChange={handleAutonomyChange}
-        killSwitchActive={killSwitchActive}
-        onToggleKillSwitch={handleToggleKillSwitch}
-        scenarios={SCENARIOS}
-        activeScenarioId={activeScenarioId}
-        onScenarioChange={handleScenarioChange}
-        onRefreshBackend={() => void refreshBackend()}
-        onLoadSampleFixture={() => void handleLoadSampleFixture()}
-        fixturePath={fixturePath}
-        loadingFixture={loadingFixture}
-        operatorEmail={operatorEmail}
-        operatorName={operatorName}
-        operatorTeamId={operatorTeamId}
-        sessionAuthenticated={sessionAuthenticated}
-        onSignOut={() => void handleSignOut()}
-      />
+  return {
+    health,
+    bstClock,
+    role,
+    setRole,
+    operatorEmail,
+    operatorName,
+    operatorTeamId,
+    sessionAuthenticated,
+    autonomy,
+    killSwitchActive,
+    scenarios: SCENARIOS,
+    scenario,
+    activeScenarioId,
+    sloTarget,
+    services,
+    fixturePath,
+    savingService,
+    liveEval,
+    liveAgentRun,
+    runningAgent,
+    lifecycle,
+    recoveryVerified,
+    attributionConfirmed,
+    takenOver,
+    loadingFixture,
+    toast,
+    auditLog,
+    refreshBackend,
+    changeScenario,
+    toggleKillSwitch,
+    runAgent,
+    changeAutonomy,
+    changeServiceSlo,
+    loadFixture,
+    confirmAttribution,
+    approvePlan,
+    rejectPlan,
+    takeOver,
+    closeIncident,
+    signOut,
+  };
+}
 
-      <main className="harbor-sections mx-auto max-w-[1600px] space-y-5 px-4 py-5 pb-12">
-        <HarborOverview
-          scenario={scenario}
-          services={effectiveServices}
-          sloTarget={sloTarget}
-          lifecycle={lifecycle}
-          recoveryVerified={recoveryVerified}
-          autonomy={autonomy}
-          role={role}
-          health={health}
-          bstClock={bstClock}
-          auditLog={auditLog}
-          operatorName={operatorName}
-          operatorEmail={operatorEmail}
-          killSwitchActive={killSwitchActive}
-          fixturePath={fixturePath}
-          loadingFixture={loadingFixture}
-          runningAgent={runningAgent}
-          onLoadFixture={() => void handleLoadSampleFixture()}
-          onRunAgent={() => void handleRunLiveAgent("rules")}
-          onRefresh={() => void refreshBackend()}
-        />
+export type ConsoleState = ReturnType<typeof useConsoleState>;
 
-        {/* Active Incident Summary Strip */}
-        <div className="harbor-card flex flex-wrap items-center justify-between gap-3 rounded-full px-6 py-3">
-          <div>
-            <div className="flex items-center gap-2 font-mono text-xs text-emerald-400">
-              <span>SCENARIO {scenario.code}</span>
-              <span className="text-zinc-600">•</span>
-              <span className="text-zinc-300 font-semibold">{scenario.name}</span>
-            </div>
-            <p className="mt-0.5 text-xs text-zinc-400">{scenario.subtitle}</p>
-          </div>
-          {toast && (
-            <div className="harbor-pill-dark rounded-full px-4 py-1.5 text-[11px]">
-              {toast}
-            </div>
-          )}
-        </div>
+const ConsoleContext = createContext<ConsoleState | null>(null);
 
-        {/* Phase 5 live: real incident lifecycle, safety chain and command API */}
-        <div id={SECTION_IDS.live} className="scroll-mt-28">
-          <LiveIncidentPanel
-          role={role}
-          autonomy={autonomy}
-          backendLive={health.alive}
-        />
-        </div>
+export function ConsoleProvider({ children }: { children: ReactNode }) {
+  const state = useConsoleState();
+  return <ConsoleContext.Provider value={state}>{children}</ConsoleContext.Provider>;
+}
 
-        {/* D1: Observe & Advanced SLO Engine */}
-        <div id={SECTION_IDS.slo} className="scroll-mt-28">
-          <SloBurnPanel
-          scenario={scenario}
-          services={effectiveServices}
-          sloTarget={sloTarget}
-          backendLive={health.alive}
-          savingService={savingService}
-          liveEval={liveEval}
-          onChangeSloTarget={(t) => void handleChangeSloTarget(t)}
-          onChangeServiceSlo={(id, t) => void handleChangeServiceSlo(id, t)}
-        />
-        </div>
-
-        {/* D2: Attribution, Evidence Links & Blast Radius */}
-        <div id={SECTION_IDS.attribution} className="scroll-mt-28">
-          <AttributionBlastPanel
-          scenario={scenario}
-          attributionConfirmed={attributionConfirmed}
-          onConfirmAttribution={handleConfirmAttribution}
-        />
-        </div>
-
-        {/* D3: Recovery Ladder, Safety Chain & Human Checkpoints */}
-        <div id={SECTION_IDS.remediation} className="scroll-mt-28">
-          <RemediationSafetyPanel
-          scenario={scenario}
-          lifecycle={lifecycle}
-          recoveryVerified={recoveryVerified}
-          role={role}
-          autonomy={autonomy}
-          killSwitchActive={killSwitchActive}
-          takenOver={takenOver}
-          onApprovePlan={handleApprovePlan}
-          onRejectPlan={handleRejectPlan}
-          onTakeOver={handleTakeOver}
-          onCloseIncident={handleCloseIncident}
-        />
-        </div>
-
-        {/* Phase 7 + Audit: Agent Trajectory Replay & Persistent Audit History */}
-        <div id={SECTION_IDS.audit} className="scroll-mt-28">
-          <TrajectoryAuditPanel
-          scenario={scenario}
-          auditLog={auditLog}
-          killSwitchActive={killSwitchActive}
-          backendLive={health.alive}
-          liveAgentRun={liveAgentRun}
-          runningAgent={runningAgent}
-          onRunLiveAgent={(adapter) => void handleRunLiveAgent(adapter)}
-        />
-        </div>
-      </main>
-    </div>
-  );
+export function useConsole() {
+  const ctx = useContext(ConsoleContext);
+  if (!ctx) throw new Error("useConsole must be used inside ConsoleProvider");
+  return ctx;
 }
