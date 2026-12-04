@@ -8,6 +8,8 @@ import {
   decidePlan,
   escalateIncident,
   executeIncidentAction,
+  reopenIncident,
+  resumeIncident,
   verifyIncident,
   getIncident,
   openIncident,
@@ -377,7 +379,54 @@ export function LiveIncidentPanel({ role, autonomy, backendLive }: Props) {
                 >
                   Close incident
                 </button>
+                {incident.status === "ESCALATED" && (
+                  <button
+                    className="rounded bg-violet-700 px-2 py-1 text-white disabled:opacity-40"
+                    disabled={busy}
+                    title="Human takes ownership: ESCALATED -> PLANNING (escalation kept)"
+                    onClick={() =>
+                      void run(`resume as ${role}`, () =>
+                        resumeIncident(
+                          incident.id,
+                          op,
+                          "taking ownership from the UI",
+                        ),
+                      )
+                    }
+                  >
+                    Resume (take ownership)
+                  </button>
+                )}
+                {incident.status === "RESOLVED" && (
+                  <button
+                    className="rounded bg-violet-700 px-2 py-1 text-white disabled:opacity-40"
+                    disabled={busy}
+                    title="Recovery did not hold: RESOLVED -> ATTRIBUTING (closure kept)"
+                    onClick={() =>
+                      void run("reopen", () =>
+                        reopenIncident(
+                          incident.id,
+                          "recovery did not hold (UI)",
+                          op,
+                        ),
+                      )
+                    }
+                  >
+                    Reopen
+                  </button>
+                )}
               </div>
+              {(incident.owner || incident.rounds?.length > 0) && (
+                <div className="font-mono text-[10px] text-violet-300">
+                  {incident.owner
+                    ? `owner: ${incident.owner.actor} (${incident.owner.role}) · `
+                    : ""}
+                  escalations: {incident.escalations?.length ?? 0} · earlier
+                  rounds:{" "}
+                  {incident.rounds.map((r) => r.endedBy).join(", ") || "none"}
+                  {incident.reopened ? ` · reopened ×${incident.reopened}` : ""}
+                </div>
+              )}
 
               <div className="space-y-2 rounded border border-sky-700/40 bg-sky-950/20 p-2">
                 <div className="font-mono text-[11px] text-sky-300">
@@ -492,8 +541,9 @@ export function LiveIncidentPanel({ role, autonomy, backendLive }: Props) {
                       }
                     >
                       symptom_resolved=
-                      {String(incident.verification.symptomResolved?.value)} —{" "}
-                      {incident.verification.symptomResolved?.reason}
+                      {String(
+                        incident.verification.symptomResolved?.value,
+                      )} — {incident.verification.symptomResolved?.reason}
                     </div>
                     <div className="text-zinc-400">
                       hold: {incident.verification.hold?.reason}

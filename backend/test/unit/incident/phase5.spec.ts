@@ -60,7 +60,16 @@ describe('incident lifecycle (9 states + terminal)', () => {
     expect(() => transition('PLANNING', 'RESOLVED')).toThrow(
       InvalidTransitionError,
     );
-    expect(TRANSITIONS.RESOLVED).toEqual([]);
+    // Section 9: RESOLVED only from VERIFYING; ESCALATED resumes to PLANNING;
+    // a rejection goes back to NEEDS_REVIEW; RESOLVED can be reopened.
+    expect(TRANSITIONS.RESOLVED).toEqual(['ATTRIBUTING']);
+    expect(TRANSITIONS.ESCALATED).toEqual(['PLANNING']);
+    expect(canTransition('ESCALATED', 'RESOLVED')).toBe(false);
+    expect(canTransition('AWAITING_APPROVAL', 'NEEDS_REVIEW')).toBe(true);
+    expect(canTransition('AWAITING_APPROVAL', 'PLANNING')).toBe(false);
+    expect(
+      incidentStatuses.filter((x) => canTransition(x, 'RESOLVED')),
+    ).toEqual(['VERIFYING']);
     for (const s of incidentStatuses) expect(TRANSITIONS[s]).toBeDefined();
   });
   it('rejects a replayed history that skips a state', () => {
@@ -488,7 +497,7 @@ describe('API validation order and the three 409s', () => {
     });
   });
 
-  it('refuses unverified closure even where the state allows it, and keeps human decisions apart', async () => {
+  it('never closes from ESCALATED, and keeps human decisions apart', async () => {
     const h = harness();
     const opened = await h.open(await h.load(scenarioG()));
     const id = opened.result.incidentId as string;
@@ -498,8 +507,9 @@ describe('API validation order and the three 409s', () => {
       'STATE_CONFLICT',
     );
     expect(close.detail).toMatchObject({
-      precondition: 'recovery_verified',
-      satisfied: false,
+      status: 'ESCALATED',
+      requiredStatus: ['VERIFYING'],
+      allowedTransitions: ['PLANNING'],
     });
     await expectError(
       h.command('plan-decision', id, {
@@ -579,6 +589,104 @@ describe('API validation order and the three 409s', () => {
       h.open(stream, { key: 'x3', autonomy: 'L9' }),
       422,
       'UNPROCESSABLE',
+    );
+  });
+});
+
+describe('Section 9 human transitions: reject, resume, reopen', () => {
+  it('rejecting a plan moves AWAITING_APPROVAL -> NEEDS_REVIEW, then a fresh round can approve', async () => {
+    const h = harness();
+    const opened = await h.open(await h.load(scenarioJ()));
+    const id = opened.result.incidentId as string;
+    expect(opened.result.status).toBe('AWAITING_APPROVAL');
+    const rejected = await h.command('plan-decision', id, {
+      key: 'r1',
+      role: 'SRE',
+      actor: 'sre.alice',
+      body: { decision: 'reject', note: 'wrong object' },
+    });
+    expect(rejected.result).toMatchObject({
+      status: 'NEEDS_REVIEW',
+      previousStatus: 'AWAITING_APPROVAL',
+    });
+    let view = await h.read(id);
+    expect(view.decisions.plan).toBeNull();
+    expect(view.rounds[0]).toMatchObject({
+      endedBy: 'plan rejected',
+      decisions: { plan: { value: 'rejected', actor: 'sre.alice' } },
+    });
+    const confirmed = await h.command('attribution-decision', id, {
+      key: 'r2',
+      role: 'Service Owner',
+      body: { decision: 'confirm' },
+    });
+    expect(confirmed.result.status).toBe('AWAITING_APPROVAL');
+    const approved = await h.command('plan-decision', id, {
+      key: 'r3',
+      role: 'Platform',
+      actor: 'plat.bob',
+      body: { decision: 'approve' },
+    });
+    expect(approved.result.status).toBe('EXECUTING');
+    view = await h.read(id);
+    expect(view.decisions.plan).toMatchObject({ actor: 'plat.bob' });
+  });
+
+  it('resume: a human takes ownership, ESCALATED -> PLANNING, escalation preserved', async () => {
+    const h = harness();
+    const opened = await h.open(await h.load(scenarioG()));
+    const id = opened.result.incidentId as string;
+    await expectError(
+      h.command('resume', id, { key: 'm1', role: 'Manager', body: {} }),
+      403,
+      'FORBIDDEN',
+    );
+    const resumed = await h.command('resume', id, {
+      key: 'res-1',
+      role: 'Platform',
+      actor: 'plat.bob',
+      body: { note: 'I will pause the auto-tuner first' },
+    });
+    expect(resumed.result).toMatchObject({
+      status: 'AWAITING_APPROVAL',
+      previousStatus: 'ESCALATED',
+    });
+    const view = await h.read(id);
+    expect(view.owner).toMatchObject({ actor: 'plat.bob', value: 'resumed' });
+    expect(view.escalations).toHaveLength(1);
+    expect(view.escalation?.guard).toBe('gitops-self-heal');
+    const transitions = (await h.store.read(`incident/${id}`))
+      .filter((e) => e.type === 'incident.transitioned')
+      .map((e) => `${e.payload.from as string}->${e.payload.to as string}`);
+    expect(transitions.slice(-2)).toEqual([
+      'ESCALATED->PLANNING',
+      'PLANNING->AWAITING_APPROVAL',
+    ]);
+    await expectError(
+      h.command('resume', id, { key: 'res-2', role: 'SRE', body: {} }),
+      409,
+      'STATE_CONFLICT',
+    );
+  });
+
+  it('reopen requires a reason and only applies to RESOLVED', async () => {
+    const h = harness();
+    const opened = await h.open(await h.load(scenarioG()));
+    const id = opened.result.incidentId as string;
+    const missing = await expectError(
+      h.command('reopen', id, { key: 'o1', role: 'SRE', body: {} }),
+      400,
+      'VALIDATION_FAILED',
+    );
+    expect(missing.detail).toMatchObject({ missing: ['reason'] });
+    await expectError(
+      h.command('reopen', id, {
+        key: 'o2',
+        role: 'SRE',
+        body: { reason: 'regressed' },
+      }),
+      409,
+      'STATE_CONFLICT',
     );
   });
 });

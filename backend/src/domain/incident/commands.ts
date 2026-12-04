@@ -185,7 +185,9 @@ export type CommandName =
   | 'plan-decision'
   | 'escalate'
   | 'closure'
-  | 'autonomy';
+  | 'autonomy'
+  | 'resume'
+  | 'reopen';
 
 interface Spec {
   roles: readonly OperatorRole[];
@@ -237,10 +239,23 @@ export const SPECS: Record<CommandName, Spec> = {
     ],
     fields: { reason: { type: 'string', required: true } },
   },
+  // RESOLVED only from VERIFYING (with recovery_verified), never from ESCALATED.
   closure: {
     roles: ['SRE', 'Service Owner'],
-    states: ['VERIFYING', 'ESCALATED'],
+    states: ['VERIFYING'],
     fields: { note: { type: 'string' } },
+  },
+  // A human takes ownership of an escalated incident: ESCALATED -> PLANNING.
+  resume: {
+    roles: DECIDERS,
+    states: ['ESCALATED'],
+    fields: { note: { type: 'string' } },
+  },
+  // Recovery did not hold: RESOLVED -> ATTRIBUTING, closure kept in history.
+  reopen: {
+    roles: DECIDERS,
+    states: ['RESOLVED'],
+    fields: { reason: { type: 'string', required: true } },
   },
   autonomy: {
     roles: ['SRE', 'Platform'],
@@ -509,7 +524,20 @@ export function handleCommand(
         ),
       );
       if (value === 'approve') replan('approved', step);
-      else move('PLANNING', `plan rejected by ${v.actor.name}`);
+      else {
+        move(
+          'NEEDS_REVIEW',
+          `plan rejected by ${v.actor.name}${note ? `: ${note}` : ''}; the attribution and plan go back to human review`,
+        );
+        messages.push({
+          type: 'review.requested',
+          payload: {
+            incidentId: id,
+            reason: 'plan rejected',
+            by: v.actor.name,
+          },
+        });
+      }
       break;
     }
     case 'escalate': {
@@ -538,6 +566,42 @@ export function handleCommand(
     case 'autonomy':
       events.push(ev.decision('autonomy', decision(text(v.body.level))));
       break;
+    case 'resume': {
+      const prior = view.escalation;
+      events.push(ev.decision('owner', decision('resumed')));
+      move(
+        'PLANNING',
+        `ownership resumed by ${v.actor.name} (${v.actor.role}); escalated because: ${prior?.reason ?? 'unknown'}`,
+      );
+      // Human-owned from here: nothing runs until a human approves a step.
+      move(
+        'AWAITING_APPROVAL',
+        `human-owned: every step needs explicit approval from ${v.actor.name}`,
+      );
+      messages.push({
+        type: 'approval.requested',
+        payload: {
+          incidentId: id,
+          owner: v.actor.name,
+          resumedFrom: 'ESCALATED',
+        },
+      });
+      break;
+    }
+    case 'reopen': {
+      const reason = text(v.body.reason).slice(0, 500);
+      events.push(ev.decision('reopen', decision(`reopened: ${reason}`)));
+      move('ATTRIBUTING', `reopened by ${v.actor.name}: ${reason}`);
+      move(
+        'NEEDS_REVIEW',
+        'recovery did not hold; the prior attribution needs human review before re-planning',
+      );
+      messages.push({
+        type: 'incident.reopened',
+        payload: { incidentId: id, by: v.actor.name, reason },
+      });
+      break;
+    }
   }
   const result: Fields = {
     incidentId: id,

@@ -44,6 +44,8 @@ const COMMANDS: readonly CommandName[] = [
   'escalate',
   'closure',
   'autonomy',
+  'resume',
+  'reopen',
 ];
 
 function rethrow(err: unknown): never {

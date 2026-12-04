@@ -184,8 +184,10 @@ Judges: see [docs/judge-demo.md](docs/judge-demo.md). Run `npm run sample:scenar
 | `POST /incidents/:id/attribution-decision` | `{"decision":"confirm"\|"correct"}` |
 | `POST /incidents/:id/plan-decision` | `{"decision":"approve"\|"reject"}`. Roles: SRE, Platform or Service Owner |
 | `POST /incidents/:id/escalate` | `{"reason":"..."}` |
-| `POST /incidents/:id/closure` | Human-only. Refused with 409 until `recovery_verified` |
+| `POST /incidents/:id/closure` | Human-only, from VERIFYING only. Refused with 409 until `recovery_verified` |
 | `POST /incidents/:id/autonomy` | `{"level":"L0".."L3"}` |
+| `POST /incidents/:id/resume` | A human takes ownership of an escalated incident: ESCALATED → PLANNING → AWAITING_APPROVAL. The owner is recorded and the escalation is kept |
+| `POST /incidents/:id/reopen` | `{"reason":"..."}` when recovery did not hold: RESOLVED → ATTRIBUTING → NEEDS_REVIEW. The original closure, budget and timestamps are kept |
 
 Headers: `Idempotency-Key` (required on writes), `X-Operator-Role` (`SRE` \| `Platform` \| `Service Owner` \| `Manager`) and optional `X-Operator`. Errors are `{error, message, detail}`.
 
@@ -197,7 +199,13 @@ Each request is validated in this order:
 4. role and approval: 403 `FORBIDDEN`, or 409 `APPROVAL_CONFLICT`
 5. state: 409 `STATE_CONFLICT` with `allowedTransitions` (or `precondition: recovery_verified`)
 
-- **Lifecycle:** DETECTED → ATTRIBUTING → ATTRIBUTED | NEEDS_REVIEW → PLANNING → AWAITING_APPROVAL | EXECUTING → VERIFYING → RESOLVED | ESCALATED. Every transition is checked when it is written and again when it is replayed.
+- **Lifecycle:** DETECTED → ATTRIBUTING → ATTRIBUTED | NEEDS_REVIEW → PLANNING → AWAITING_APPROVAL | EXECUTING → VERIFYING → RESOLVED | ESCALATED.
+  - RESOLVED is reached **only from VERIFYING**, with a human closure and `recovery_verified`.
+  - A rejected plan goes AWAITING_APPROVAL → NEEDS_REVIEW.
+  - ESCALATED → PLANNING only when a human resumes ownership.
+  - RESOLVED → ATTRIBUTING only on reopen.
+  - Each of these starts a new decision round. Earlier rounds stay in `rounds` and in the event log.
+  - Every transition is checked when it is written and again when it is replayed.
 - **Recovery ladder:** every rung is listed with a skip reason where it does not fit (for example, retry into an overloaded pool). Restart is never proposed. Each action carries `idempotencyClass`, `reversibility`, `blastRadius` and an idempotency key. Controller-owned objects are rolled back by a Git revert PR.
 - **Safety chain:** policy lives in `config/recovery-ladder.yaml`. The eight guards are:
   1. human change < 30 min

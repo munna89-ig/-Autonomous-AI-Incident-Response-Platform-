@@ -71,6 +71,10 @@ export interface LiveIncident {
   escalation: { guard?: string; reason?: string; evidence?: string[] } | null;
   dispatched: unknown[];
   recoveryVerified: boolean;
+  owner: { value: string; actor: string; role: string } | null;
+  escalations: { reason: string; guard?: string; at: string }[];
+  rounds: { endedBy: string; at: string }[];
+  reopened: number;
   applied: Record<string, { step: number; mechanism: string; outcome: string }>;
   replays: number;
   saga: { name: string; status: string; detail: Record<string, unknown> }[];
@@ -227,3 +231,15 @@ export const verifyIncident = (
   op: Operator,
   key = newKey("verify"),
 ) => command(id, "verify", { stream }, op, key);
+export const resumeIncident = (
+  id: string,
+  op: Operator,
+  note?: string,
+  key = newKey("resume"),
+) => command(id, "resume", note ? { note } : {}, op, key);
+export const reopenIncident = (
+  id: string,
+  reason: string,
+  op: Operator,
+  key = newKey("reopen"),
+) => command(id, "reopen", { reason }, op, key);
