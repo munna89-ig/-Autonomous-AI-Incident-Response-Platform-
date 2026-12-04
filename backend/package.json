@@ -37,7 +37,7 @@
     "pg": "^8.23.1",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
-    "typeorm": "^0.3.31",
+    "typeorm": "^1.1.4",
     "yaml": "^2.9.1"
   },
   "devDependencies": {
