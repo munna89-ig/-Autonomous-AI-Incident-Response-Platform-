@@ -211,6 +211,67 @@ describe('Phase 6: execute -> verify -> close (Scenario A)', () => {
   });
 });
 
+describe('Reopen after closure (RESOLVED -> ATTRIBUTING)', () => {
+  it('reopens when recovery did not hold, keeping the original closure and budget', async () => {
+    const h = harness6();
+    const id = await h.approved(scenarioA());
+    await h.execute(id);
+    await h.verify(id, await h.load(healthyAfter()));
+    await h.command('closure', id, {
+      key: 'close-1',
+      role: 'SRE',
+      actor: 'sre.alice',
+      body: {},
+    });
+    const closed = await h.read(id);
+    expect(closed.status).toBe('RESOLVED');
+
+    const r = await h.command('reopen', id, {
+      key: 'reopen-1',
+      role: 'Service Owner',
+      actor: 'owner.bob',
+      body: { reason: 'p99 regressed 40 min after closure' },
+    });
+    expect(r.result).toMatchObject({
+      status: 'NEEDS_REVIEW',
+      previousStatus: 'RESOLVED',
+    });
+    const view = await h.read(id);
+    expect(view).toMatchObject({
+      reopened: 1,
+      recoveryVerified: false,
+      decisions: { closure: null },
+    });
+    expect(view.rounds.at(-1)).toMatchObject({
+      endedBy: 'reopened',
+      decisions: { closure: { value: 'closed', actor: 'sre.alice' } },
+      budget: { consumedBadRequests: closed.budget?.consumedBadRequests },
+    });
+    const history = await h.store.read(`incident/${id}`);
+    const kinds = history.map((e) => e.type);
+    expect(kinds.filter((k) => k === 'budget.recorded')).toHaveLength(1);
+    const moves = history
+      .filter((e) => e.type === 'incident.transitioned')
+      .map((e) => `${e.payload.from as string}->${e.payload.to as string}`);
+    expect(moves.slice(-2)).toEqual([
+      'RESOLVED->ATTRIBUTING',
+      'ATTRIBUTING->NEEDS_REVIEW',
+    ]);
+    expect(
+      history.find(
+        (e) =>
+          e.type === 'incident.transitioned' && e.payload.from === 'RESOLVED',
+      )?.payload.reason,
+    ).toMatch(/p99 regressed/);
+    // closing again needs a fresh verification
+    await rejects(
+      h.command('closure', id, { key: 'close-2', role: 'SRE', body: {} }),
+      409,
+      'STATE_CONFLICT',
+    );
+  });
+});
+
 describe('Scenario H: remediation failed', () => {
   it('compensates, escalates with the evidence bundle and never retries', async () => {
     const h = harness6();

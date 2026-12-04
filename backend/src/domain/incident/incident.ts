@@ -68,6 +68,24 @@ export interface IncidentView {
   safety: ActionSafety[];
   decision: string | null;
   escalation: { reason: string; guard?: string; evidence: string[] } | null;
+  /** Every escalation, oldest first (kept when a human resumes). */
+  escalations: {
+    reason: string;
+    guard?: string;
+    evidence: string[];
+    at: string;
+  }[];
+  /** Human who took ownership after an escalation. */
+  owner: HumanDecision | null;
+  /** Earlier decision rounds, archived when a rejection, resume or reopen starts a new one. */
+  rounds: {
+    endedBy: string;
+    at: string;
+    decisions: IncidentView['decisions'];
+    verification: Fields | null;
+    budget: Fields | null;
+  }[];
+  reopened: number;
   dispatched: string[];
   /** Phase 6: executed actions by idempotency key (one effect each). */
   applied: Record<
@@ -159,7 +177,7 @@ export const ev = {
   }),
   refused: (p: Fields): DomainEvent => ({ type: 'safety.refused', payload: p }),
   decision: (
-    kind: 'attribution' | 'plan' | 'closure' | 'autonomy',
+    kind: 'attribution' | 'plan' | 'closure' | 'autonomy' | 'owner' | 'reopen',
     d: HumanDecision,
   ): DomainEvent => ({
     type: 'decision.recorded',
@@ -268,6 +286,10 @@ export function project(
         safety: [],
         decision: null,
         escalation: null,
+        escalations: [],
+        owner: null,
+        rounds: [],
+        reopened: 0,
         dispatched: [],
         applied: {},
         replays: 0,
@@ -296,7 +318,35 @@ export function project(
         const to = incidentStatuses.find((s) => s === p.to);
         if (!to || p.from !== v.status)
           throw new Error('Corrupt incident history');
+        const from = v.status;
         v.status = transition(v.status, to);
+        const at =
+          e.recordedAt instanceof Date
+            ? e.recordedAt.toISOString()
+            : text(e.recordedAt);
+        const archive = (endedBy: string) => {
+          v!.rounds.push({
+            endedBy,
+            at,
+            decisions: { ...v!.decisions },
+            verification: v!.verification,
+            budget: v!.budget,
+          });
+        };
+        // A new decision round starts; the old one stays in `rounds` and the event log.
+        if (from === 'AWAITING_APPROVAL' && to === 'NEEDS_REVIEW') {
+          archive('plan rejected');
+          v.decisions = { attribution: null, plan: null, closure: null };
+        } else if (from === 'ESCALATED' && to === 'PLANNING') {
+          archive('ownership resumed');
+          v.decisions = { ...v.decisions, plan: null };
+        } else if (from === 'RESOLVED' && to === 'ATTRIBUTING') {
+          archive('reopened');
+          v.decisions = { attribution: null, plan: null, closure: null };
+          v.recoveryVerified = false;
+          v.verification = null;
+          v.reopened += 1;
+        }
         break;
       }
       case 'attribution.recorded':
@@ -322,6 +372,7 @@ export function project(
           ...(p.note ? { note: text(p.note) } : {}),
         };
         if (p.kind === 'autonomy') v.autonomy = d.value as AutonomyLevel;
+        else if (p.kind === 'owner') v.owner = d;
         else if (
           p.kind === 'attribution' ||
           p.kind === 'plan' ||
@@ -336,6 +387,13 @@ export function project(
           evidence: Array.isArray(p.evidence) ? p.evidence.map(String) : [],
           ...(p.guard ? { guard: text(p.guard) } : {}),
         };
+        v.escalations.push({
+          ...v.escalation,
+          at:
+            e.recordedAt instanceof Date
+              ? e.recordedAt.toISOString()
+              : text(e.recordedAt),
+        });
         break;
       case 'action.dispatched':
         v.dispatched.push(text(p.idempotencyKey));

@@ -111,6 +111,7 @@ async function main() {
   check('F: emergency record refusal (guard 2)', refusals.some((r) => r.guard === 'emergency-record' && /EMERGENCY-2291/.test(r.reason)));
 
   const G = await openScenario('G');
+  const gId = (g) => g.opened.body?.incidentId;
   show('G', 'Argo CD self-heal fights a mesh auto-tuner', G);
   const live = G.view?.plan.find((a) => a.mechanism === 'live-patch');
   const liveSafety = G.view?.safety.find((s) => s.step === live?.step);
@@ -198,6 +199,22 @@ ${bold('Phase 6: remediate, verify, close')}`);
   check('M: cause_removed=true, symptom_resolved=false, retry storm detected', x.body?.causeRemoved === true && x.body?.symptomResolved === false && x.body?.verdict === 'metastable', mView?.verification?.retryStorm?.reason);
   const shed = mView?.plan?.find((a) => a.mechanism === 'load-shed');
   check('M: proposes a HELD load-shedding step (awaiting approval), not a loop', x.body?.status === 'AWAITING_APPROVAL' && shed?.recommended === true, shed?.title);
+
+  // Section 9 human transitions.
+  console.log(`
+${bold('Lifecycle: reject, resume, reopen')}`);
+  x = await call('POST', `/incidents/${gId(G)}/closure`, { key: `clG-${RUN}`, role: 'SRE', body: {} });
+  check('ESCALATED -> RESOLVED is impossible (409, only PLANNING allowed)', x.status === 409 && x.body?.error === 'STATE_CONFLICT' && JSON.stringify(x.body?.detail?.allowedTransitions) === '["PLANNING"]');
+  x = await call('POST', `/incidents/${gId(G)}/resume`, { key: `rsG-${RUN}`, role: 'Platform', actor: 'judge.platform', body: { note: 'pausing the auto-tuner' } });
+  const gNow = (await call('GET', `/incidents/${gId(G)}`)).body;
+  check('Resume: ESCALATED -> PLANNING -> AWAITING_APPROVAL, owner recorded, escalation preserved', x.status === 200 && x.body?.status === 'AWAITING_APPROVAL' && gNow?.owner?.actor === 'judge.platform' && gNow?.escalations?.length >= 1);
+  const rej = await openScenario('J');
+  const rejId = rej.opened.body?.incidentId;
+  x = await call('POST', `/incidents/${rejId}/plan-decision`, { key: `rj-${RUN}`, role: 'SRE', actor: 'judge.sre', body: { decision: 'reject' } });
+  check('Reject: AWAITING_APPROVAL -> NEEDS_REVIEW', x.status === 200 && x.body?.status === 'NEEDS_REVIEW');
+  x = await call('POST', `/incidents/${aId}/reopen`, { key: `ro-${RUN}`, role: 'SRE', actor: 'judge.sre', body: { reason: 'recovery did not hold: errors returned' } });
+  const aNow = (await call('GET', `/incidents/${aId}`)).body;
+  check('Reopen: RESOLVED -> ATTRIBUTING (-> NEEDS_REVIEW), original closure and budget kept', x.status === 200 && x.body?.status === 'NEEDS_REVIEW' && aNow?.rounds?.at(-1)?.decisions?.closure?.value === 'closed' && aNow?.budget?.consumedBadRequests > 0);
 
   const list = await call('GET', '/incidents');
   check('GET /incidents lists the demo incidents', Array.isArray(list.body) && list.body.length >= 5);

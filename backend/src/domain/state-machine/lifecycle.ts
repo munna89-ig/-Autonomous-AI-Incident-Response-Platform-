@@ -12,12 +12,16 @@ export const TRANSITIONS = {
   // A human confirms or corrects the attribution before planning resumes.
   NEEDS_REVIEW: ['ATTRIBUTING', 'PLANNING', 'ESCALATED'],
   PLANNING: ['AWAITING_APPROVAL', 'EXECUTING', 'ESCALATED'],
-  AWAITING_APPROVAL: ['EXECUTING', 'PLANNING', 'ESCALATED'],
+  // Approved -> EXECUTING; rejected -> NEEDS_REVIEW (a human re-examines the cause).
+  AWAITING_APPROVAL: ['EXECUTING', 'NEEDS_REVIEW', 'ESCALATED'],
   EXECUTING: ['VERIFYING', 'ESCALATED'],
   // Not recovered: back to planning for the next ladder rung, or escalate.
+  // RESOLVED is reached only from here, with a human closure record.
   VERIFYING: ['RESOLVED', 'PLANNING', 'ESCALATED'],
-  RESOLVED: [],
-  ESCALATED: ['RESOLVED'],
+  // Reopened when recovery did not hold; the original closure stays in history.
+  RESOLVED: ['ATTRIBUTING'],
+  // A human resumes ownership; the escalation stays in history.
+  ESCALATED: ['PLANNING'],
 } as const satisfies Record<IncidentStatus, readonly IncidentStatus[]>;
 
 export type Next<S extends IncidentStatus> = (typeof TRANSITIONS)[S][number];
@@ -49,4 +53,8 @@ export function transition(from: IncidentStatus, to: string) {
   return to as IncidentStatus;
 }
 
-export const TERMINAL: readonly IncidentStatus[] = ['RESOLVED'];
+/** States with no automatic way out: only a human command (reopen, resume) moves them. */
+export const HUMAN_ONLY_EXIT: readonly IncidentStatus[] = [
+  'RESOLVED',
+  'ESCALATED',
+];
