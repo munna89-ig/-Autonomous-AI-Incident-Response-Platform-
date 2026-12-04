@@ -73,7 +73,7 @@ describe('Section 9 & 11: severity override command and PATCH /incidents/:id', (
     const h = harness();
     const stream = await h.load(scenarioE());
     const opened = await h.open(stream, { key: 'open-sev-1' });
-    const id = String(opened.result.incidentId);
+    const id = opened.result.incidentId as string;
     const before = await h.read(id);
     expect(before.severity).toBe('SEV-2');
 
@@ -155,8 +155,8 @@ describe('Section 9 & 11: severity override command and PATCH /incidents/:id', (
     const sE = await h.load(scenarioE());
     const incA = await h.open(sA, { key: 'open-list-a' });
     const incE = await h.open(sE, { key: 'open-list-e' });
-    const idA = String(incA.result.incidentId);
-    const idE = String(incE.result.incidentId);
+    const idA = incA.result.incidentId as string;
+    const idE = incE.result.incidentId as string;
 
     const readSpy = vi.spyOn(h.store, 'read');
     const eventsForStreams = vi.fn(async (streams: readonly string[]) => {
