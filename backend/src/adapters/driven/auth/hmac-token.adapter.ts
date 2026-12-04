@@ -5,12 +5,10 @@ import {
   randomUUID,
   timingSafeEqual,
 } from 'node:crypto';
-import {
-  isTeam,
-  toUserRole,
-} from '../../../domain/entities/user.entity.js';
+import { isTeam, toUserRole } from '../../../domain/entities/user.entity.js';
 import type {
   AuthTokenClaims,
+  TokenRevocationStore,
   TokenService,
 } from '../../../domain/ports/driven/auth-tokens.port.js';
 
@@ -24,9 +22,7 @@ function decodeBase64Url(input: string): string {
 
 function resolveSigningSecret(explicitSecret?: string): string {
   const configured =
-    explicitSecret ??
-    process.env.AUTH_TOKEN_SECRET ??
-    process.env.JWT_SECRET;
+    explicitSecret ?? process.env.AUTH_TOKEN_SECRET ?? process.env.JWT_SECRET;
   if (configured && configured.trim().length >= 16) {
     return configured.trim();
   }
@@ -54,6 +50,8 @@ export class HmacTokenService implements TokenService {
   constructor(
     secret?: string,
     private readonly nowMs: () => number = () => Date.now(),
+    /** Shared store so a logout holds across replicas and restarts. */
+    private readonly store?: TokenRevocationStore,
   ) {
     this.secret = resolveSigningSecret(secret);
   }
@@ -75,7 +73,9 @@ export class HmacTokenService implements TokenService {
     const iat = Math.floor(this.nowMs() / 1000);
     const exp = iat + Math.max(60, Math.floor(ttlSeconds));
     const jti = randomUUID();
-    const header = encodeBase64Url(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+    const header = encodeBase64Url(
+      JSON.stringify({ alg: 'HS256', typ: 'JWT' }),
+    );
     const payload = encodeBase64Url(
       JSON.stringify({
         sub: claims.sub,
@@ -94,11 +94,29 @@ export class HmacTokenService implements TokenService {
     return `${unsigned}.${signature}`;
   }
 
-  revoke(token: string): void {
+  async revoke(token: string): Promise<void> {
     const claims = this.verify(token);
     const key = claims?.jti ?? this.tokenFingerprint(token.trim());
     const exp = claims?.exp ?? Math.floor(this.nowMs() / 1000) + 60 * 60 * 12;
+    // Local first: this replica rejects the token immediately even if the store write fails.
     this.revoked.set(key, exp);
+    // Only a valid, unexpired token needs a durable record; anything else is already rejected.
+    if (this.store && claims?.jti) {
+      await this.store.revoke(
+        claims.jti,
+        claims.sub,
+        new Date(claims.exp * 1000),
+      );
+    }
+  }
+
+  async isRevoked(claims: AuthTokenClaims): Promise<boolean> {
+    if (!claims.jti) return false;
+    if (this.revoked.has(claims.jti)) return true;
+    if (!this.store) return false;
+    const revoked = await this.store.isRevoked(claims.jti);
+    if (revoked) this.revoked.set(claims.jti, claims.exp);
+    return revoked;
   }
 
   verify(token: string): AuthTokenClaims | null {

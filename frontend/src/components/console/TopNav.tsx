@@ -12,6 +12,7 @@ import {
   History,
   LayoutGrid,
   Leaf,
+  Loader2,
   LogOut,
   Power,
   RefreshCw,
@@ -290,14 +291,31 @@ export function TopNav() {
                 <button
                   type="button"
                   onClick={() => void c.signOut()}
+                  disabled={c.signingOut}
                   className="h-chip inline-flex w-full items-center justify-center gap-1.5"
                 >
                   <LogOut className="h-3.5 w-3.5" />
-                  Sign out
+                  {c.signingOut ? "Logging out" : "Logout"}
                 </button>
               </div>
             )}
           </Popover>
+
+          <button
+            type="button"
+            onClick={() => void c.signOut()}
+            disabled={c.signingOut}
+            aria-label="Logout"
+            title="Logout"
+            className="h-logout group"
+          >
+            {c.signingOut ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <LogOut className="h-4 w-4 transition-transform duration-300 group-hover:translate-x-0.5" />
+            )}
+            <span className="hidden xl:inline">{c.signingOut ? "Logging out" : "Logout"}</span>
+          </button>
         </div>
       </div>
 

@@ -708,7 +708,7 @@ describe('User entity, authentication & RBAC matrix', () => {
       expect(ephB.verify(ephToken)).toBeNull();
 
       // 5. Logout revokes token immediately.
-      authCtrl.logout({ authorization: `Bearer ${sreLogin.accessToken}` });
+      await authCtrl.logout({ authorization: `Bearer ${sreLogin.accessToken}` });
       await expect(
         authCtrl.me({ authorization: `Bearer ${sreLogin.accessToken}` }),
       ).rejects.toMatchObject({ status: 401 });

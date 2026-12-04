@@ -93,6 +93,7 @@ function useConsoleState() {
   const [takenOver, setTakenOver] = useState(false);
   const [loadingFixture, setLoadingFixture] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [signingOut, setSigningOut] = useState(false);
   const [auditLog, setAuditLog] = useState<AuditEventItem[]>(
     scenario.initialAudit,
   );
@@ -422,11 +423,16 @@ function useConsoleState() {
     setToast("Incident resolved");
   }
 
+  /** Revokes the token on the backend (best effort), then always clears the local session. */
   async function signOut() {
-    const token = readStoredSession()?.accessToken;
-    await logoutWithBackend(token);
-    clearStoredSession();
-    router.replace("/login");
+    if (signingOut) return;
+    setSigningOut(true);
+    try {
+      await logoutWithBackend(readStoredSession()?.accessToken);
+    } finally {
+      clearStoredSession();
+      router.replace("/login");
+    }
   }
 
   const services: ServiceRecord[] = scenario.services.map((svc) => {
@@ -487,6 +493,7 @@ function useConsoleState() {
     takeOver,
     closeIncident,
     signOut,
+    signingOut,
   };
 }
 

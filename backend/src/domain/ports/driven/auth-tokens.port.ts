@@ -16,9 +16,21 @@ export interface AuthTokenClaims {
 }
 
 export interface TokenService {
-  sign(claims: Omit<AuthTokenClaims, 'iat' | 'exp' | 'jti'>, ttlSeconds?: number): string;
+  sign(
+    claims: Omit<AuthTokenClaims, 'iat' | 'exp' | 'jti'>,
+    ttlSeconds?: number,
+  ): string;
   verify(token: string): AuthTokenClaims | null;
-  revoke(token: string): void;
+  /** Signs a token out. Durable implementations persist it so every replica and restart honours it. */
+  revoke(token: string): void | Promise<void>;
+  /** True when the token was signed out on any replica. Optional for purely in-memory services. */
+  isRevoked?(claims: AuthTokenClaims): Promise<boolean>;
+}
+
+/** Durable, shared record of signed-out tokens (keyed by the token's jti). */
+export interface TokenRevocationStore {
+  revoke(jti: string, userId: string | null, expiresAt: Date): Promise<void>;
+  isRevoked(jti: string): Promise<boolean>;
 }
 
 export interface AuthCryptoPort {

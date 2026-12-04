@@ -405,6 +405,9 @@ export async function logoutWithBackend(
       method: "POST",
       headers: { Authorization: `Bearer ${accessToken}` },
       cache: "no-store",
+      // Never let a slow or down backend block the user from signing out.
+      signal: AbortSignal.timeout(5000),
+      keepalive: true,
     });
   } catch {
     // Best-effort revocation when backend is reachable.

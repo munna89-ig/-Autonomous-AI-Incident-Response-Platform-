@@ -120,11 +120,7 @@ export async function loginWithEmailPassword(
 ): Promise<LoginResult> {
   const normalizedEmail = normalizeEmail(email);
   if (!normalizedEmail || !password) {
-    throw new AuthError(
-      401,
-      'UNAUTHORIZED',
-      'Email and password are required',
-    );
+    throw new AuthError(401, 'UNAUTHORIZED', 'Email and password are required');
   }
 
   const user = await deps.users.findByEmail(normalizedEmail);
@@ -186,7 +182,8 @@ export async function registerUser(
     );
   }
 
-  const fullName = typeof input.fullName === 'string' ? input.fullName.trim() : '';
+  const fullName =
+    typeof input.fullName === 'string' ? input.fullName.trim() : '';
   if (fullName.length < 2 || fullName.length > 120) {
     throw new AuthError(
       400,
@@ -195,7 +192,8 @@ export async function registerUser(
     );
   }
 
-  const email = typeof input.email === 'string' ? normalizeEmail(input.email) : '';
+  const email =
+    typeof input.email === 'string' ? normalizeEmail(input.email) : '';
   if (!isValidEmail(email)) {
     throw new AuthError(
       400,
@@ -277,7 +275,10 @@ export async function registerUser(
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    if (message.toLowerCase().includes('already exists') || message.includes('23505')) {
+    if (
+      message.toLowerCase().includes('already exists') ||
+      message.includes('23505')
+    ) {
       throw new AuthError(
         409,
         'CONFLICT',
@@ -330,11 +331,18 @@ export async function registerUser(
 export async function requestPasswordReset(
   deps: Pick<
     PasswordResetDeps,
-    'users' | 'passwordResets' | 'crypto' | 'mailer' | 'now' | 'resetTtlMinutes' | 'appBaseUrl'
+    | 'users'
+    | 'passwordResets'
+    | 'crypto'
+    | 'mailer'
+    | 'now'
+    | 'resetTtlMinutes'
+    | 'appBaseUrl'
   >,
   email: string,
 ): Promise<PasswordResetRequestResult> {
-  const normalizedEmail = typeof email === 'string' ? normalizeEmail(email) : '';
+  const normalizedEmail =
+    typeof email === 'string' ? normalizeEmail(email) : '';
   if (!isValidEmail(normalizedEmail)) {
     throw new AuthError(
       400,
@@ -363,7 +371,10 @@ export async function requestPasswordReset(
   }
 
   const now = deps.now ? deps.now() : new Date();
-  const ttlMinutes = Math.max(5, deps.resetTtlMinutes ?? DEFAULT_RESET_TTL_MINUTES);
+  const ttlMinutes = Math.max(
+    5,
+    deps.resetTtlMinutes ?? DEFAULT_RESET_TTL_MINUTES,
+  );
   const expiresAt = new Date(now.getTime() + ttlMinutes * 60 * 1000);
 
   await deps.passwordResets.invalidateForUser(user.id, now);
@@ -415,8 +426,15 @@ export async function verifyPasswordResetToken(
 
   const now = deps.now ? deps.now() : new Date();
   const tokenHash = deps.crypto.hashToken(trimmed);
-  const record = await deps.passwordResets.findActiveByTokenHash(tokenHash, now);
-  if (!record || record.usedAt !== null || record.expiresAt.getTime() <= now.getTime()) {
+  const record = await deps.passwordResets.findActiveByTokenHash(
+    tokenHash,
+    now,
+  );
+  if (
+    !record ||
+    record.usedAt !== null ||
+    record.expiresAt.getTime() <= now.getTime()
+  ) {
     return { valid: false };
   }
 
@@ -461,8 +479,15 @@ export async function resetPasswordWithToken(
 
   const now = deps.now ? deps.now() : new Date();
   const tokenHash = deps.crypto.hashToken(trimmed);
-  const record = await deps.passwordResets.findActiveByTokenHash(tokenHash, now);
-  if (!record || record.usedAt !== null || record.expiresAt.getTime() <= now.getTime()) {
+  const record = await deps.passwordResets.findActiveByTokenHash(
+    tokenHash,
+    now,
+  );
+  if (
+    !record ||
+    record.usedAt !== null ||
+    record.expiresAt.getTime() <= now.getTime()
+  ) {
     throw new AuthError(
       400,
       'BAD_REQUEST',
@@ -519,6 +544,9 @@ export async function resolveAuthenticatedUser(
       'UNAUTHORIZED',
       'Invalid or expired authentication token',
     );
+  }
+  if (deps.tokens.isRevoked && (await deps.tokens.isRevoked(claims))) {
+    throw new AuthError(401, 'UNAUTHORIZED', 'Session has been signed out');
   }
 
   const user = await deps.users.findById(claims.sub);

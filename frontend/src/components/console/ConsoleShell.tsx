@@ -30,6 +30,19 @@ function Toast() {
 
 function Frame({ children }: { children: ReactNode }) {
   const pathname = usePathname();
+  const router = useRouter();
+
+  // Signing out in another tab ends this tab's session too.
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if ((e.key === OPERATOR_SESSION_KEY || e.key === null) && !readStoredSession()) {
+        router.replace("/login");
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [router]);
+
   return (
     <div className="harbor min-h-screen pb-16">
       <TopNav />

@@ -7,6 +7,7 @@ import {
   HttpCode,
   HttpException,
   Inject,
+  Logger,
   Optional,
   Post,
   Query,
@@ -53,9 +54,7 @@ const RESET_MAX_REQUESTS = 5;
 
 function resolveFrontendBaseUrl(): string {
   const configured =
-    process.env.FRONTEND_URL ??
-    process.env.APP_URL ??
-    'http://localhost:3001';
+    process.env.FRONTEND_URL ?? process.env.APP_URL ?? 'http://localhost:3001';
   return configured.trim().replace(/\/+$/, '');
 }
 
@@ -256,7 +255,9 @@ export class AuthController {
     const token = typeof body?.token === 'string' ? body.token : '';
     const password = typeof body?.password === 'string' ? body.password : '';
     if (!token.trim() || !password) {
-      throw new BadRequestException('Reset token and new password are required');
+      throw new BadRequestException(
+        'Reset token and new password are required',
+      );
     }
     if (!this.passwordResets) {
       throw new HttpException(
@@ -303,13 +304,26 @@ export class AuthController {
     }
   }
 
+  /**
+   * Signs the bearer token out on every replica. Idempotent: a missing,
+   * expired or already-revoked token still returns ok, so the client can
+   * always finish its own sign-out.
+   */
   @Post('logout')
   @HttpCode(200)
-  logout(@Headers() headers: HttpHeaders) {
+  async logout(@Headers() headers: HttpHeaders) {
     const token = extractBearerToken(headers);
-    if (token) {
-      this.tokens.revoke(token);
+    if (!token) return { ok: true, revoked: false };
+    try {
+      await this.tokens.revoke(token);
+      return { ok: true, revoked: true };
+    } catch (err) {
+      // This replica already rejects the token; only the shared record failed.
+      Logger.error(
+        `Durable token revocation failed: ${err instanceof Error ? err.message : String(err)}`,
+        'AuthController',
+      );
+      return { ok: true, revoked: false };
     }
-    return { ok: true };
   }
 }
