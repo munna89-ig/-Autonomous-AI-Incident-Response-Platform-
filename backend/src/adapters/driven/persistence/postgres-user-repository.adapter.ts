@@ -155,24 +155,12 @@ export class PostgresUserRepository implements UserRepository {
     input: { fullName: string; avatarUrl: string | null },
     at: Date,
   ): Promise<User | null> {
-    const rows = (await this.db.query(
+    await this.db.query(
       `UPDATE cha_bagan_ops.users
        SET full_name = $2, avatar_url = $3, updated_at = $4
-       WHERE id::text = $1
-       RETURNING
-         id::text AS id,
-         full_name,
-         email,
-         password_hash,
-         role,
-         team_id,
-         avatar_url,
-         is_active,
-         last_login_at,
-         created_at,
-         updated_at`,
+       WHERE id::text = $1`,
       [id, input.fullName, input.avatarUrl, at.toISOString()],
-    )) as DbUserRow[];
-    return rows[0] ? mapUser(rows[0]) : null;
+    );
+    return this.findById(id);
   }
 }
