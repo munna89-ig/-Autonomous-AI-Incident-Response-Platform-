@@ -9,6 +9,7 @@ import {
   Inject,
   Logger,
   Optional,
+  Patch,
   Post,
   Query,
 } from '@nestjs/common';
@@ -35,11 +36,13 @@ import type {
 import { TOKENS } from '../../../../domain/ports/tokens.js';
 import {
   AuthError,
+  changeCurrentUserPassword,
   getCurrentUserProfile,
   loginWithEmailPassword,
   registerUser,
   requestPasswordReset,
   resetPasswordWithToken,
+  updateCurrentUserProfile,
   verifyPasswordResetToken,
 } from '../../../../domain/use-cases/auth.js';
 import { NodeAuthCrypto } from '../../../driven/auth/node-crypto.adapter.js';
@@ -298,6 +301,76 @@ export class AuthController {
       return await getCurrentUserProfile(
         { users: this.users },
         identity.user.id,
+      );
+    } catch (err) {
+      rethrowAuthError(err);
+    }
+  }
+
+  @Patch('me')
+  @HttpCode(200)
+  async updateMe(
+    @Headers() headers: HttpHeaders,
+    @Body() body: Record<string, unknown> | undefined,
+  ) {
+    const identity = await requireAuthenticatedIdentity(
+      headers,
+      this.users,
+      this.tokens,
+    );
+    const fullName =
+      typeof body?.fullName === 'string' ? body.fullName : undefined;
+    const avatarUrl =
+      body?.avatarUrl === null || typeof body?.avatarUrl === 'string'
+        ? body.avatarUrl
+        : undefined;
+    if (fullName === undefined && avatarUrl === undefined) {
+      throw new BadRequestException(
+        'Provide fullName or avatarUrl to update your profile',
+      );
+    }
+    try {
+      return await updateCurrentUserProfile(
+        { users: this.users, now: () => this.clock.now() },
+        identity.user.id,
+        { fullName, avatarUrl },
+      );
+    } catch (err) {
+      rethrowAuthError(err);
+    }
+  }
+
+  @Post('change-password')
+  @HttpCode(200)
+  async changePassword(
+    @Headers() headers: HttpHeaders,
+    @Body() body: Record<string, unknown> | undefined,
+  ) {
+    const identity = await requireAuthenticatedIdentity(
+      headers,
+      this.users,
+      this.tokens,
+    );
+    const currentPassword =
+      typeof body?.currentPassword === 'string' ? body.currentPassword : '';
+    const newPassword =
+      typeof body?.newPassword === 'string' ? body.newPassword : '';
+    if (!currentPassword || !newPassword) {
+      throw new BadRequestException(
+        'Current password and new password are required',
+      );
+    }
+    try {
+      return await changeCurrentUserPassword(
+        {
+          users: this.users,
+          hasher: this.hasher,
+          mailer: this.mailer,
+          now: () => this.clock.now(),
+          appBaseUrl: resolveFrontendBaseUrl(),
+        },
+        identity.user.id,
+        { currentPassword, newPassword },
       );
     } catch (err) {
       rethrowAuthError(err);

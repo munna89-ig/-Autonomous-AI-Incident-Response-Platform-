@@ -413,3 +413,39 @@ export async function logoutWithBackend(
     // Best-effort revocation when backend is reachable.
   }
 }
+
+export async function updateMyProfile(
+  accessToken: string,
+  input: { fullName?: string; avatarUrl?: string | null },
+): Promise<AuthUserDto> {
+  return requestAuthJson<AuthUserDto>(
+    "/auth/me",
+    {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify(input),
+    },
+    "Could not update your profile.",
+  );
+}
+
+export async function changeMyPassword(
+  accessToken: string,
+  input: { currentPassword: string; newPassword: string },
+): Promise<{ ok: boolean; message: string }> {
+  return requestAuthJson<{ ok: boolean; message: string }>(
+    "/auth/change-password",
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify(input),
+    },
+    "Could not update your password.",
+  );
+}

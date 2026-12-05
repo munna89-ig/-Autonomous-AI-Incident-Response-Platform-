@@ -10,6 +10,7 @@ import {
   normalizeEmail,
   toUserResponse,
   toUserRole,
+  validateFullName,
   validatePasswordStrength,
 } from '../entities/user.entity.js';
 import {
@@ -580,4 +581,139 @@ export async function getCurrentUserProfile(
     throw new AuthError(403, 'FORBIDDEN', 'Account is deactivated');
   }
   return toUserResponse(user);
+}
+
+export interface UpdateProfileInput {
+  fullName?: string;
+  avatarUrl?: string | null;
+}
+
+export async function updateCurrentUserProfile(
+  deps: Pick<AuthUseCaseDeps, 'users' | 'now'>,
+  userId: string,
+  input: UpdateProfileInput,
+): Promise<UserResponseDto> {
+  const user = await deps.users.findById(userId);
+  if (!user) {
+    throw new AuthError(401, 'UNAUTHORIZED', 'Authenticated user not found');
+  }
+  if (!user.isActive) {
+    throw new AuthError(403, 'FORBIDDEN', 'Account is deactivated');
+  }
+  if (!deps.users.updateProfile) {
+    throw new AuthError(
+      503,
+      'SERVICE_UNAVAILABLE',
+      'Profile updates are not supported by the active user store',
+    );
+  }
+
+  let nextFullName = user.fullName;
+  if (input.fullName !== undefined) {
+    const nameError = validateFullName(input.fullName);
+    if (nameError) {
+      throw new AuthError(400, 'BAD_REQUEST', nameError);
+    }
+    nextFullName = input.fullName.trim();
+  }
+
+  let nextAvatarUrl = user.avatarUrl;
+  if (input.avatarUrl !== undefined) {
+    const avatarCheck = normalizeAvatarUrl(input.avatarUrl);
+    if (!avatarCheck.ok) {
+      throw new AuthError(400, 'BAD_REQUEST', avatarCheck.reason);
+    }
+    nextAvatarUrl = avatarCheck.value;
+  }
+
+  const updatedAt = deps.now ? deps.now() : new Date();
+  const updated = await deps.users.updateProfile(
+    user.id,
+    { fullName: nextFullName, avatarUrl: nextAvatarUrl },
+    updatedAt,
+  );
+  if (!updated) {
+    throw new AuthError(401, 'UNAUTHORIZED', 'Authenticated user not found');
+  }
+  return toUserResponse(updated);
+}
+
+export interface ChangePasswordInput {
+  currentPassword: string;
+  newPassword: string;
+}
+
+export async function changeCurrentUserPassword(
+  deps: Pick<AuthUseCaseDeps, 'users' | 'hasher' | 'now'> & {
+    mailer?: TransactionalMailerPort;
+    appBaseUrl?: string;
+  },
+  userId: string,
+  input: ChangePasswordInput,
+): Promise<{ ok: true; message: string }> {
+  const user = await deps.users.findById(userId);
+  if (!user) {
+    throw new AuthError(401, 'UNAUTHORIZED', 'Authenticated user not found');
+  }
+  if (!user.isActive) {
+    throw new AuthError(403, 'FORBIDDEN', 'Account is deactivated');
+  }
+  if (!deps.users.updatePassword) {
+    throw new AuthError(
+      503,
+      'SERVICE_UNAVAILABLE',
+      'Password updates are not supported by the active user store',
+    );
+  }
+  if (!input.currentPassword || !input.newPassword) {
+    throw new AuthError(
+      400,
+      'BAD_REQUEST',
+      'Current password and new password are required',
+    );
+  }
+
+  const currentValid = await deps.hasher.verify(
+    input.currentPassword,
+    user.passwordHash,
+  );
+  if (!currentValid) {
+    throw new AuthError(
+      400,
+      'BAD_REQUEST',
+      'Current password is incorrect',
+    );
+  }
+
+  const strengthError = validatePasswordStrength(input.newPassword);
+  if (strengthError) {
+    throw new AuthError(400, 'BAD_REQUEST', strengthError);
+  }
+
+  if (input.currentPassword === input.newPassword) {
+    throw new AuthError(
+      400,
+      'BAD_REQUEST',
+      'New password must be different from your current password',
+    );
+  }
+
+  const now = deps.now ? deps.now() : new Date();
+  const newHash = await deps.hasher.hash(input.newPassword);
+  await deps.users.updatePassword(user.id, newHash, now);
+
+  if (deps.mailer) {
+    const emailMessage = buildPasswordChangedEmail({
+      email: user.email,
+      fullName: user.fullName,
+      changedAtIso: now.toISOString(),
+      loginUrl: `${resolveAppBaseUrl(deps.appBaseUrl)}/login`,
+    });
+    await deps.mailer.sendMail(emailMessage).catch(() => undefined);
+  }
+
+  return {
+    ok: true,
+    message: 'Password updated successfully.',
+  };
 }
