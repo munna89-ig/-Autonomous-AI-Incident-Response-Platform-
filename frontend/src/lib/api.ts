@@ -246,3 +246,80 @@ export async function runLiveAgent(payload: {
     body: JSON.stringify(payload),
   });
 }
+
+export interface PlatformAlertItem {
+  id:
+    | "IndicatorPageBurnThreshold"
+    | "WorkerStallOrQueueAgeExceeded"
+    | "SelfHealingControllerRevertedPlatformAction";
+  severity: "page" | "warning";
+  state: "FIRING" | "RESOLVED";
+  condition: string;
+  window: string;
+  recoveryCondition: string;
+  evidence: string;
+  lastTransitionAt: string;
+  transitions: { state: "FIRING" | "RESOLVED"; at: string; evidence: string }[];
+}
+
+export interface PlatformMetaStatus {
+  platformSlo: {
+    objectiveAvailability: number;
+    objectiveP95Ms: number;
+    requestsTotal: number;
+    errorsTotal: number;
+    availabilitySli: number;
+    burnRate: number;
+    budgetRemainingPct: number;
+    p50Ms: number;
+    p95Ms: number;
+    p99Ms: number;
+    status: "HEALTHY" | "DEGRADED" | "BURNING";
+    degradedReasons: string[];
+  };
+  deadMansSwitch: {
+    name: "WatchdogDeadMansSwitch";
+    state: "ALIVE" | "FIRING";
+    expectedIntervalMs: number;
+    ageMs: number;
+    lastHeartbeatAt: string;
+    source: string;
+  };
+  alerts: PlatformAlertItem[];
+  worker: {
+    heartbeatAgeMs: number | null;
+    queueDepth: number;
+    oldestQueueAgeMs: number;
+    stalled: boolean;
+  };
+  counters: {
+    actionsSucceeded: number;
+    actionsFailed: number;
+    llmCallsTotal: number;
+    llmFallbacksTotal: number;
+    llmTokensTotal: number;
+    stageCounts: Record<string, number>;
+    toolCounts: Record<string, number>;
+  };
+  recentSpans: {
+    kind: string;
+    name: string;
+    status: string;
+    durationMs: number;
+    startedAt: string;
+  }[];
+}
+
+export async function getPlatformMeta(): Promise<PlatformMetaStatus> {
+  return fetchJson<PlatformMetaStatus>("/meta/status");
+}
+
+export async function triggerPlatformAlert(
+  alert: "burn" | "controller-revert",
+  action: "fire" | "clear",
+): Promise<PlatformMetaStatus> {
+  return fetchJson<PlatformMetaStatus>("/meta/alerts/test", {
+    method: "POST",
+    body: JSON.stringify({ alert, action }),
+  });
+}

@@ -114,6 +114,20 @@ cd frontend && npm ci && npm run dev
 
 > **One-Command Helper**: You can also run `./run.sh` from the repository root to start the local stack.
 
+### Data Reset & Re-Seed Steps
+```bash
+# Docker HA stack — wipe Postgres volume and re-run migrations + demo seed cleanly
+cd backend
+docker compose down -v
+docker compose up -d --build
+
+# Local Direct Mode — re-run migrations, idempotent demo seed, and fixture regeneration
+cd backend
+npm run phase1 -- migrate
+npm run seed
+npm run sample:scenarios && npm run sample:generate
+```
+
 ---
 
 ## Demo Accounts & Server-Side RBAC
@@ -167,7 +181,7 @@ Switch any driven port in [`backend/config/adapters.config.yaml`](backend/config
 ## Automated Verification Suite
 
 ```bash
-# Backend — Architecture boundary (2), TypeScript build, 0-warning oxlint, 224 unit/contract tests, 4 E2E tests
+# Backend — Architecture boundary (2), TypeScript build, 0-warning oxlint, 225 unit/contract tests, 4 E2E tests
 cd backend
 npm run build
 npm run lint
@@ -181,6 +195,42 @@ npm run build
 ```
 
 For full manual, API, webhook, and judge verification steps, see **[`TEST_CASES.md`](TEST_CASES.md)**.
+
+---
+
+## AI Approach, External Dependencies & Known Limitations
+
+### AI Integration (`GLITCH AGENT`)
+- **Bounded Agentic Architecture**: Runs a strictly bounded `Observe → Plan → Act → Reflect` loop via allowlisted tools (`query_metrics`, `query_logs`, `get_trace`, `list_changes`, `propose_attribution`, `propose_plan`, `open_revert_pr`, plus self-heal sandbox tools). The model never mutates incident state or writes directly to live files without passing code-enforced guardrails, isolated sandbox verification, and SHA-256 snapshot arming.
+- **Model & Resilient Fallback**: Uses Google Gemini (`GEMINI_MODEL`, default `gemini-flash-lite-latest`) wrapped in a Circuit Breaker, Bulkhead, and Retry Budget. If the API key is omitted, rate-limited, or unavailable, the reasoning port automatically falls back to the deterministic rules engine (`DeterministicRulesAdapter`) and labels the degraded reason on `GET /meta/status` and the Overview **Platform Meta · 14B** panel.
+
+### External Dependencies & Attribution
+- **Runtime & Frameworks**: Node.js 24, NestJS 11, TypeORM, PostgreSQL 18, Next.js 16 (Turbopack), React 19, Tailwind CSS, Lucide Icons, Vitest, Oxlint, ESLint.
+- **Local Observability & HA Stack (Optional / Free Local Docker)**: Nginx, OpenTelemetry Collector Contrib, Prometheus, Grafana Loki, Grafana Tempo.
+- **Optional Cloud Integrations**: Google Gemini API (`GEMINI_API_KEY`) for LLM reasoning; Gmail REST API OAuth2 (`GMAIL_*`) for live email alerts (falls back cleanly to structured console logger when disabled).
+
+### Known Limitations
+- **Simulated Service Mesh & Kubernetes**: Cluster rollout/mesh sync actions in `simulated-gitops.adapter.ts` simulate Istio/Argo CD/Flux behavior locally (no real K8s cluster is required); real Git PR workflows are backed by local bare repositories (`git-pr.adapter.ts`).
+- **In-Process Meta Counters**: Per-replica HTTP latency histograms and alert test toggles live in memory (routed sticky via Nginx `/meta/` in Docker HA) while durable incident state, outbox, worker heartbeats, audit events, and self-heal cases persist in PostgreSQL.
+- **Sandbox Runtime Inside Slim Containers**: TypeScript/JSON/YAML verification runs natively inside the container; Python syntax checks fall back gracefully if `python3` is absent in slim Node images.
+
+---
+
+## Section 14D — Rules of Evidence & Verification Matrix
+
+Environment: Ubuntu Linux · Node.js 24 · Docker Compose HA (`postgres:18`, `api-1`, `api-2`, `worker`, `nginx:1.27`, `otelcol-contrib`, `prometheus`, `loki`, `tempo`) · Frontend Next.js 16 on `:3001`.
+
+| Capability / Check | Evidence Label | Verification Method & Observed Result |
+| --- | --- | --- |
+| Hexagonal Core Isolation & 10 Design Patterns | **`implemented`** | AST boundary test [`hexagonal-boundary.spec.ts`](backend/test/architecture/hexagonal-boundary.spec.ts) (`2/2` pass on every build) |
+| Part I & II Requirements (`R1–R17`) & 18 Scenarios (`A–R`) | **`implemented`** | `28/28` unit/contract test files (`225/225` tests) + `2/2` E2E files (`4/4` tests) + `0` lint warnings |
+| GLITCH AGENT Studio, Commit Approval Gate, Sandbox & SHA-256 Rollback | **`implemented`** | Live UI + SSE stream + `self-heal.spec.ts` + `self-heal.e2e-spec.ts` |
+| Critical Decision Email Alerts (Gmail OAuth2) | **`measured`** | Live Gmail REST API delivery verified across critical events (`19/19` sent, `0` failed; unit tested in `email-alert.spec.ts`) |
+| HA Load, Concurrency & Idempotency Replay | **`measured`** | `/api/demo/tests` load suite (10 concurrent users × 5s across `/healthz`, `/services`, `/slo`, `POST /incidents` replay on Nginx `:8080`): **7,656 requests, 0 errors, 1 effect / 2 audit rows on replay** |
+| Platform Meta-Observability (`R13` / `14B`) | **`measured`** | Live `GET /meta/status` on `:8080` (`p50=1ms`, `p95=33ms`, `p99=109ms` vs `500ms` objective), Watchdog `ALIVE`, 3 alerts firing/clearing live in Overview UI, `/metrics` Prometheus scrape |
+| OTel Collector 90s Outage & API/Worker Failover | **`measured`** | GitHub Actions `Phase 1` CI workflow (`verify` passed end-to-end against live Docker Compose stack) |
+| Service Mesh / Kubernetes Cluster Control Plane & Fixtures (`A–R`) | **`simulated`** | Deterministic compact fixtures (`npm run sample:scenarios && npm run sample:generate`) + `SimulatedGitOpsAdapter` (swappable via config to `GitPrAdapter` / live OTel adapters) |
+| Live Multi-Region Istio Admission Webhook & Raft Outbox | **`proposed`** | Future production cluster extension beyond local hackathon scope |
 
 ---
 

@@ -25,6 +25,7 @@ import type { ScenarioDataset, ServiceRecord } from "@/lib/types";
 import { fetchSelfHealStatus, type SelfHealStatusResponse } from "@/lib/self-heal";
 import { CountUp } from "./charts";
 import { useConsole } from "./ConsoleContext";
+import { PlatformMetaPanel } from "./PlatformMetaPanel";
 
 function statusOf(budgetPct: number, burn: number) {
   if (burn >= 14.4 || budgetPct < 20) return { label: "Burning", tone: "hot" as const, dot: "bg-[#d9622f]" };
@@ -581,6 +582,9 @@ export function OverviewView() {
           </Link>
         </aside>
       </div>
+
+      {/* Section 14B: Live Platform Meta-Observability, Worker/Queue Health & 3 Mandatory Alerts */}
+      <PlatformMetaPanel />
     </section>
   );
 }
