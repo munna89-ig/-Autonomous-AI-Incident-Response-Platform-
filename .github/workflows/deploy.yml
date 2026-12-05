@@ -1,0 +1,102 @@
+name: Deploy (Railway + Vercel)
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy-backend-railway:
+    name: Deploy Backend (Railway)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+      RAILWAY_PROJECT_ID: ${{ vars.RAILWAY_PROJECT_ID || '67a20ce1-d04d-4665-bfb3-44820769c9d3' }}
+      RAILWAY_SERVICE_ID: ${{ vars.RAILWAY_SERVICE_ID || 'daf49c30-13d0-4d54-9f25-d1e237d0c700' }}
+      RAILWAY_ENVIRONMENT: ${{ vars.RAILWAY_ENVIRONMENT || 'production' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Verify RAILWAY_TOKEN secret is configured
+        run: |
+          if [ -z "$RAILWAY_TOKEN" ]; then
+            echo "::error::Missing RAILWAY_TOKEN secret. Add a Railway Project Token (production environment) in GitHub Repository Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+
+      - name: Install Railway CLI
+        run: npm install -g @railway/cli@5.77.1
+
+      - name: Deploy backend to Railway
+        run: |
+          railway up --ci \
+            --project "$RAILWAY_PROJECT_ID" \
+            --environment "$RAILWAY_ENVIRONMENT" \
+            --service "$RAILWAY_SERVICE_ID" \
+            -m "CI deploy ${{ github.sha }}"
+
+      - name: Verify live Railway health
+        run: |
+          curl --retry 15 --retry-all-errors --retry-delay 2 -fsS \
+            https://backend-production-c49edbf5.up.railway.app/healthz
+
+  deploy-frontend-vercel:
+    name: Deploy Frontend (Vercel)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    env:
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID || 'team_PJ6IQ9cq5xUperEflJXlbtWQ' }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID || 'prj_k5YPDtu9klcQzKmxl2bw8vbm5WHk' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Verify VERCEL_TOKEN secret is configured
+        run: |
+          if [ -z "$VERCEL_TOKEN" ]; then
+            echo "::error::Missing VERCEL_TOKEN secret. Add a Vercel token in GitHub Repository Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+
+      - name: Install Vercel CLI
+        run: npm install -g vercel@68.6.0
+
+      - name: Pull Vercel production environment
+        run: vercel pull --yes --environment=production
+
+      - name: Build frontend for production
+        run: vercel build --prod
+
+      - name: Deploy prebuilt frontend to Vercel production
+        run: vercel deploy --prebuilt --prod
+
+      - name: Verify live Vercel frontend and API proxy
+        run: |
+          curl --retry 10 --retry-all-errors --retry-delay 2 -fsS \
+            https://cha-bagan-ops-ai-rho.vercel.app/api/ops/healthz
