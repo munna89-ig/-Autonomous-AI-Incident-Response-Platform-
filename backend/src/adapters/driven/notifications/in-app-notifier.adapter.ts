@@ -43,11 +43,13 @@ export class InAppNotifier implements NotificationQueue {
         { id: In(batch.map((m) => m.id)) },
         { deliveredAt: new Date() },
       );
-      if (this.mailer)
+      if (this.mailer) {
+        const appBaseUrl = process.env.FRONTEND_URL ?? process.env.APP_URL;
         for (const m of batch) {
-          const alert = emailAlertFor(m);
+          const alert = emailAlertFor(m, { appBaseUrl });
           if (alert) alerts.push(alert);
         }
+      }
       return batch.length;
     });
     // Email only after the commit, so a rolled-back batch never sends mail.

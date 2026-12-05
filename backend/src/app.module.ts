@@ -14,6 +14,7 @@ import { IncidentsController } from './adapters/driving/http/controllers/inciden
 import { AgentController } from './adapters/driving/http/controllers/agent.controller.js';
 import { MetaController } from './adapters/driving/http/controllers/meta.controller.js';
 import { AuthController } from './adapters/driving/http/controllers/auth.controller.js';
+import { NotificationsController } from './adapters/driving/http/controllers/notifications.controller.js';
 import { TelemetryModule } from './telemetry.module.js';
 import { ReasoningModule } from './reasoning.module.js';
 import { ObservabilityModule } from './observability.module.js';
@@ -39,6 +40,7 @@ import { SelfHealModule } from './self-heal.module.js';
     AgentController,
     MetaController,
     AuthController,
+    NotificationsController,
   ],
   providers: [AppService],
 })

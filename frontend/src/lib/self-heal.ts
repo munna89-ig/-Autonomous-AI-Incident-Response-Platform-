@@ -16,6 +16,8 @@ export interface SelfHealStatusResponse {
   counts: {
     total: number;
     resolvedAuto: number;
+    commitsAwaitingApproval?: number;
+    commitsHealthy?: number;
     awaitingApproval: number;
     patchVerifiedAwaitingApproval: number;
     approvedAndApplied: number;
@@ -172,6 +174,16 @@ export interface SelfHealCase {
     prBranch?: string;
     commitSha?: string;
   } | null;
+  commitGate?: {
+    decision: "PENDING" | "APPROVED_AND_PUSHED" | "REJECTED";
+    actor?: string;
+    role?: string;
+    at?: string;
+    reason?: string;
+    postPushErrorDetected?: boolean;
+    postPushErrorSummary?: string;
+    autoHealTriggered?: boolean;
+  } | null;
 }
 
 export interface SelfHealProgressEvent {
@@ -180,6 +192,9 @@ export interface SelfHealProgressEvent {
   stage:
     | "INGEST"
     | "INCIDENT_CREATED"
+    | "COMMIT_STAGED"
+    | "COMMIT_PUSHED"
+    | "POST_PUSH_ERROR"
     | "GUARDRAIL"
     | "AGENT_STEP"
     | "PLAN_READY"
@@ -266,6 +281,7 @@ export function ingestUniversalSignal(input: {
   diff?: string;
   symptom?: string;
   inspectLatestCommit?: boolean;
+  stageForApproval?: boolean;
   autonomy?: "L0" | "L1" | "L2" | "L3";
   adapter?: "llm" | "rules" | "fault";
   autoApplyVerifiedPatch?: boolean;
@@ -273,6 +289,7 @@ export function ingestUniversalSignal(input: {
   async?: boolean;
   forceRerun?: boolean;
 }): Promise<{
+  staged?: boolean;
   accepted?: boolean;
   async?: boolean;
   caseId?: string;
@@ -334,6 +351,42 @@ export function rollbackSelfHealCase(
   );
 }
 
+export function approveAndPushCommit(
+  caseId: string,
+  input: {
+    reason?: string;
+    adapter?: "llm" | "rules" | "fault";
+    maxSteps?: number;
+    async?: boolean;
+  } = {},
+): Promise<{
+  accepted?: boolean;
+  case?: SelfHealCase;
+  postPushErrorDetected?: boolean;
+  autoHealed?: boolean;
+}> {
+  return selfHealFetch(
+    `/self-heal/cases/${encodeURIComponent(caseId)}/approve-commit`,
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+    },
+  );
+}
+
+export function rejectStagedCommit(
+  caseId: string,
+  reason: string,
+): Promise<{ case: SelfHealCase }> {
+  return selfHealFetch(
+    `/self-heal/cases/${encodeURIComponent(caseId)}/reject-commit`,
+    {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    },
+  );
+}
+
 export async function testLiveProbe(
   fault: string,
 ): Promise<{ httpStatus: number; body: Record<string, unknown> }> {
@@ -343,4 +396,41 @@ export async function testLiveProbe(
   );
   const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   return { httpStatus: res.status, body };
+}
+
+export interface EmailAlertDeliveryItem {
+  id: string;
+  at: string;
+  level: "CRITICAL" | "HIGH" | "ACTION_REQUIRED" | "IMPORTANT";
+  eventType: string;
+  subject: string;
+  incidentId: string | null;
+  caseId: string | null;
+  recipientMasked: string;
+  status: "sent" | "logged" | "failed" | "skipped";
+  error?: string;
+}
+
+export interface EmailAlertStatusResponse {
+  enabled: boolean;
+  configured: boolean;
+  provider: "gmail-oauth" | "console-log" | "disabled";
+  recipientsMasked: string[];
+  sentCount: number;
+  loggedCount: number;
+  failedCount: number;
+  recent: EmailAlertDeliveryItem[];
+}
+
+export function fetchEmailAlertStatus(): Promise<EmailAlertStatusResponse> {
+  return selfHealFetch<EmailAlertStatusResponse>("/notifications/email/status");
+}
+
+export function sendTestAlertEmail(
+  to?: string,
+): Promise<{ ok: boolean; delivery: EmailAlertDeliveryItem }> {
+  return selfHealFetch("/notifications/email/test", {
+    method: "POST",
+    body: JSON.stringify(to?.trim() ? { to: to.trim() } : {}),
+  });
 }

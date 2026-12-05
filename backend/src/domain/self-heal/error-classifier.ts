@@ -251,10 +251,7 @@ export function classifyBackendError(
     .join(' ')
     .toLowerCase();
 
-  if (
-    err.sourceType === 'git-commit' ||
-    (err.commitSha && /revert|regression|broke|bad commit|deploy|push/i.test(combined))
-  ) {
+  if (err.sourceType === 'git-commit') {
     return {
       category: 'GIT_COMMIT_REGRESSION',
       severity: 'SEV-2',
@@ -266,7 +263,7 @@ export function classifyBackendError(
     };
   }
 
-  if (/stale[_ -]?cache|cache[_ -]?corrupt|redis|etag mismatch/.test(combined)) {
+  if (/stale[_ -]?cache|cache[_ -]?corrupt|redis|etag mismatch|memory|oom|heap|gc pressure/.test(combined)) {
     return {
       category: 'TRANSIENT_INFRA',
       severity: 'SEV-2',
@@ -274,12 +271,12 @@ export function classifyBackendError(
       recommendedAction: 'flush_cache',
       recommendedTarget: err.faultTag ?? 'fixture-cache',
       rationale:
-        'Detected stale or corrupted cache fault; reversible flush_cache resolves the symptom.',
+        'Detected cache or memory pressure fault; reversible flush_cache relieves pressure and clears corrupt state.',
     };
   }
 
   if (
-    /econnrefused|econnreset|etimedout|too many clients|connection pool|pool_exhausted|db_pool|connection terminated|deadlock|stream version conflict|statement timeout/.test(
+    /econnrefused|econnreset|etimedout|too many clients|connection pool|pool_exhausted|db_pool|connection terminated|deadlock|stream version conflict|statement timeout|socket hang up/.test(
       combined,
     )
   ) {
@@ -290,11 +287,11 @@ export function classifyBackendError(
       recommendedAction: 'recycle_db_pool',
       recommendedTarget: 'postgres-pool',
       rationale:
-        'Detected database/connection-pool exhaustion or timeout; reversible pool recycle + live health probe applies.',
+        'Detected database/connection-pool exhaustion or socket timeout; reversible pool recycle + live health probe applies.',
     };
   }
 
-  if (/rate.?limit|ddos|traffic spike|load shed|retry storm|429|overload/.test(combined)) {
+  if (/rate.?limit|ddos|traffic spike|load shed|retry storm|429|overload|queue backlog|throttl/.test(combined)) {
     return {
       category: 'TRANSIENT_INFRA',
       severity: 'SEV-1',

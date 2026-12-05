@@ -20,6 +20,7 @@ import { HmacTokenService } from './adapters/driven/auth/hmac-token.adapter.js';
 import { FixtureCachingStore } from './adapters/driven/persistence/fixture-cache-store.adapter.js';
 import { PostgresTokenRevocationStore } from './adapters/driven/persistence/postgres-token-revocation.adapter.js';
 import { NodeAuthCrypto } from './adapters/driven/auth/node-crypto.adapter.js';
+import { CriticalAlertDispatcher } from './adapters/driving/http/critical-alert-dispatcher.service.js';
 import { adapterConfig } from './config/config.loader.js';
 
 @Module({
@@ -85,6 +86,11 @@ import { adapterConfig } from './config/config.loader.js';
       provide: TOKENS.mailer,
       useFactory: () => transactionalMailerFromEnv(),
     },
+    {
+      provide: TOKENS.alertMailer,
+      useFactory: () => gmailMailerFromEnv(),
+    },
+    CriticalAlertDispatcher,
   ],
   exports: [
     DataSource,
@@ -100,6 +106,8 @@ import { adapterConfig } from './config/config.loader.js';
     TOKENS.tokens,
     TOKENS.authCrypto,
     TOKENS.mailer,
+    TOKENS.alertMailer,
+    CriticalAlertDispatcher,
   ],
 })
 export class PersistenceModule implements OnApplicationShutdown {

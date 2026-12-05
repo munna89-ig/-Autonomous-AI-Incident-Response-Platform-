@@ -161,8 +161,8 @@ function UnitSection() {
             <FileCode2 className="h-5 w-5" />
           </span>
           <div>
-            <p className="text-lg text-[var(--h-ink)]">Unit & contract tests</p>
-            <p className="text-xs text-[var(--h-ink-3)]">Backend domain, auth, guardrails, architecture boundary</p>
+            <p className="text-lg text-[var(--h-ink)]">Unit & contract</p>
+            <p className="text-xs text-[var(--h-ink-3)]">Domain · Auth · Guardrails · Architecture</p>
           </div>
         </div>
         <div className="flex items-center gap-2">
@@ -308,8 +308,8 @@ function LoadSection() {
             <Zap className="h-5 w-5" />
           </span>
           <div>
-            <p className="text-lg text-[var(--h-ink)]">Load & concurrency test</p>
-            <p className="text-xs text-[var(--h-ink-3)]">Real traffic against the running API · creates demo incidents</p>
+            <p className="text-lg text-[var(--h-ink)]">Load & concurrency</p>
+            <p className="text-xs text-[var(--h-ink-3)]">Live API · Throughput · Replay</p>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -415,9 +415,9 @@ type AgentCheck = {
 };
 
 const ADAPTERS: { id: AgentCheck["adapter"]; title: string; expect: string; icon: LucideIcon }[] = [
-  { id: "rules", title: "Rules engine", expect: "Deterministic plan", icon: ShieldCheck },
-  { id: "llm", title: "LLM (Gemini)", expect: "Falls back to rules if the model fails", icon: Bot },
-  { id: "fault", title: "Fault injection", expect: "Loop guard must stop and escalate", icon: AlertTriangle },
+  { id: "rules", title: "Rules", expect: "Deterministic", icon: ShieldCheck },
+  { id: "llm", title: "GLITCH AGENT", expect: "Live AI · Fallback", icon: Bot },
+  { id: "fault", title: "Fault Guard", expect: "Loop Escalation", icon: AlertTriangle },
 ];
 
 function verdictOf(c: AgentCheck): { tone: "ok" | "warn" | "hot"; text: string } {
@@ -467,8 +467,8 @@ function AgentSection() {
             <Bot className="h-5 w-5" />
           </span>
           <div>
-            <p className="text-lg text-[var(--h-ink)]">Agent self-check</p>
-            <p className="text-xs text-[var(--h-ink-3)]">Runs the live agent with each reasoning adapter</p>
+            <p className="text-lg text-[var(--h-ink)]">GLITCH AGENT check</p>
+            <p className="text-xs text-[var(--h-ink-3)]">Rules · Live AI · Fault Guard</p>
           </div>
         </div>
         <div className="flex items-center gap-2">
@@ -528,7 +528,7 @@ function AgentSection() {
                     {verdicts.filter((x) => x === "BLOCKED").length} blocked
                   </p>
                   <p className="mt-2 truncate text-[11px] text-[var(--h-ink-3)]" title={r.haltReason ?? r.adapter.lastError ?? ""}>
-                    {r.haltReason ?? (r.adapter.fallbackActive ? `Model error: ${(r.adapter.lastError ?? "").split("\n")[0]}` : `Adapter: ${r.adapter.adapter}`)}
+                    {r.haltReason ?? (r.adapter.fallbackActive ? `Model error: ${(r.adapter.lastError ?? "").split("\n")[0]}` : `Adapter: ${r.adapter.adapter === "llm" ? "GLITCH AGENT" : r.adapter.adapter}`)}
                   </p>
                 </>
               )}
@@ -537,6 +537,42 @@ function AgentSection() {
           );
         })}
       </div>
+      {done.length > 0 && (
+        <div className="mt-4 grid gap-4 lg:grid-cols-2">
+          <ChartCard icon={Timer} title="Latency by adapter">
+            <HBars
+              rows={ADAPTERS.map((a, i) => {
+                const chk = checks[i];
+                const v = verdictOf(chk);
+                return {
+                  key: a.id,
+                  label: a.title,
+                  value: Math.max(1, chk.ms ?? 0),
+                  display: chk.ms !== undefined ? `${chk.ms} ms` : "—",
+                  color: v.tone === "ok" ? TONE.ok : v.tone === "warn" ? TONE.warn : TONE.hot,
+                  icon: a.icon,
+                };
+              })}
+            />
+          </ChartCard>
+          <ChartCard icon={Layers} title="Steps by adapter">
+            <HBars
+              rows={ADAPTERS.map((a, i) => {
+                const chk = checks[i];
+                const steps = chk.res?.trajectory.length ?? 0;
+                return {
+                  key: a.id,
+                  label: a.title,
+                  value: steps,
+                  display: `${steps} steps`,
+                  color: a.id === "fault" ? TONE.warn : a.id === "llm" ? TONE.ok : TONE.sage,
+                  icon: a.icon,
+                };
+              })}
+            />
+          </ChartCard>
+        </div>
+      )}
     </section>
   );
 }
@@ -544,14 +580,14 @@ function AgentSection() {
 export function TestsView() {
   return (
     <>
-      <PageHeader icon={ClipboardCheck} title="Tests" hint="Run the test suites live and see the results" right={<StatusChip tone="ok">Demo runner</StatusChip>} />
+      <PageHeader icon={ClipboardCheck} title="Tests" hint="Unit · Load · GLITCH AGENT" right={<StatusChip tone="ok">Live Runner</StatusChip>} />
       <div className="space-y-5">
         <UnitSection />
         <LoadSection />
         <AgentSection />
       </div>
       <p className="mt-4 flex items-center gap-1.5 px-1 text-[11px] text-[var(--h-ink-3)]">
-        <Copy className="h-3 w-3" /> Same commands work in a terminal: <code>npm test</code> and <code>npm run load-test</code> in backend/
+        <Copy className="h-3 w-3" /> CLI: <code>npm test</code> · <code>npm run load-test</code>
       </p>
     </>
   );

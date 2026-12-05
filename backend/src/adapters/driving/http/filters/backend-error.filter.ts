@@ -79,6 +79,7 @@ export class GlobalBackendSelfHealFilter implements ExceptionFilter {
             : undefined,
       },
       'L3',
+      { autoApplyVerifiedPatch: true },
     );
 
     this.meta.recordSpan({

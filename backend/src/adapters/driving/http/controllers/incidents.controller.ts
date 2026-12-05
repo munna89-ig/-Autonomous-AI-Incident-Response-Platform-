@@ -55,6 +55,7 @@ import {
 import { evidenceLink } from './attribution.controller.js';
 import { flightKey, singleFlight } from '../single-flight.js';
 import { LatencyBudgetReasoning } from '../../../driven/reasoning/latency-budget.adapter.js';
+import { CriticalAlertDispatcher } from '../critical-alert-dispatcher.service.js';
 
 /** Same route, key, caller and body: safe to share one in-flight execution. */
 const dedupeKey = (
@@ -131,7 +132,24 @@ export class IncidentsController {
     @Inject(TOKENS.reasoning) private readonly reasoning: Reasoning,
     @Optional() @Inject(TOKENS.users) private readonly users?: UserRepository,
     @Optional() @Inject(TOKENS.tokens) private readonly tokens?: TokenService,
+    @Optional() private readonly alerts?: CriticalAlertDispatcher,
   ) {}
+
+  private async notifyIncidentFallback(
+    incidentId: string,
+    type: string,
+    payload: Record<string, string | number | boolean | null>,
+  ): Promise<void> {
+    if (!this.alerts) return;
+    // When the background outbox worker is live, InAppNotifier delivers durable outbox alerts.
+    const workerLive = await this.catalog.ready().catch(() => false);
+    if (workerLive) return;
+    this.alerts.notifyEvent({
+      stream: `${INCIDENT_PREFIX}${incidentId}`,
+      type,
+      payload: { incidentId, ...payload },
+    });
+  }
 
   private deps() {
     return {
@@ -189,6 +207,34 @@ export class IncidentsController {
     ).catch(rethrow);
     // A duplicate that joined the first request is a replay of it.
     res.status(out.created && !joined ? 201 : 200);
+    if (out.created && !joined && out.result && typeof out.result === 'object') {
+      const r = out.result as {
+        incidentId?: string;
+        severity?: string;
+        status?: string;
+        service?: string;
+      };
+      if (r.incidentId) {
+        if (r.severity === 'SEV-1') {
+          void this.notifyIncidentFallback(r.incidentId, 'incident.opened', {
+            severity: r.severity,
+            status: r.status ?? 'DETECTED',
+            service: r.service ?? 'unknown',
+          });
+        }
+        if (r.status === 'AWAITING_APPROVAL') {
+          void this.notifyIncidentFallback(r.incidentId, 'approval.requested', {
+            severity: r.severity ?? 'SEV-2',
+            service: r.service ?? 'unknown',
+          });
+        } else if (r.status === 'NEEDS_REVIEW') {
+          void this.notifyIncidentFallback(r.incidentId, 'review.requested', {
+            severity: r.severity ?? 'SEV-2',
+            service: r.service ?? 'unknown',
+          });
+        }
+      }
+    }
     return joined && out.result && typeof out.result === 'object'
       ? { ...out.result, replayed: true }
       : out.result;
@@ -287,6 +333,12 @@ export class IncidentsController {
         request(headers, body, identity, teams),
         recoveryConfig().safety,
       ).catch(rethrow);
+      if (obj.severity.toUpperCase() === 'SEV-1') {
+        void this.notifyIncidentFallback(id, 'severity.changed', {
+          to: 'SEV-1',
+          actor: identity.actor ?? 'operator',
+        });
+      }
       return out.result;
     }
     if (obj.status === 'NEEDS_REVIEW') {
@@ -312,6 +364,12 @@ export class IncidentsController {
         request(headers, mappedBody, identity, teams),
         recoveryConfig().safety,
       ).catch(rethrow);
+      if (cmd === 'reopen') {
+        void this.notifyIncidentFallback(id, 'incident.reopened', {
+          reason,
+          actor: identity.actor ?? 'operator',
+        });
+      }
       return out.result;
     }
     throw new HttpException(
@@ -406,6 +464,13 @@ export class IncidentsController {
       request(headers, body, identity, teams),
       recoveryConfig().safety,
     ).catch(rethrow);
+    if (command === 'escalate' || command === 'reopen') {
+      void this.notifyIncidentFallback(
+        id,
+        command === 'escalate' ? 'incident.escalated' : 'incident.reopened',
+        { actor: identity.actor ?? 'operator', role: identity.operatorRole ?? 'SRE' },
+      );
+    }
     return out.result;
   }
 }

@@ -3,7 +3,7 @@ import { backendUrl, getRun, startRun, testRunnerEnabled, type TestKind } from "
 
 /**
  * Demo test runner: lets a signed-in operator run the backend unit suite and
- * load test from the dashboard. Off in production unless ENABLE_TEST_RUNNER=true.
+ * load test from the dashboard. Enabled by default; set ENABLE_TEST_RUNNER=false to disable.
  */
 
 const KINDS: readonly TestKind[] = ["unit", "load"];

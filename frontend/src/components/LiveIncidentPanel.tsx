@@ -147,12 +147,15 @@ export function LiveIncidentPanel({ role, autonomy, backendLive }: Props) {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="font-mono text-sm font-semibold text-emerald-300">
-            LIVE · Phase 5 incident lifecycle & safety chain
+            LIVE · Incident Lifecycle
           </h2>
-          <p className="text-xs text-zinc-400">
-            Real backend: POST /fixtures/load → POST /incidents → commands. Role
-            from the top bar is sent as X-Operator-Role.
-          </p>
+          <div className="mt-1 flex flex-wrap items-center gap-1.5 font-mono text-[10px] text-zinc-400">
+            <span className="rounded bg-zinc-800 px-1.5 py-0.5">/fixtures/load</span>
+            <span>→</span>
+            <span className="rounded bg-zinc-800 px-1.5 py-0.5">/incidents</span>
+            <span>→</span>
+            <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-emerald-300">Role: {role}</span>
+          </div>
         </div>
         <div className="flex items-center gap-2">
           <EvidenceBadge tag={backendLive ? "measured" : "simulated"} />

@@ -8,7 +8,8 @@ export interface NotificationPort {
 }
 /** Sends an out-of-band alert to the on-call human (e.g. email). */
 export interface AlertMailerPort {
-  send(alert: EmailAlert): Promise<void>;
+  send(alert: EmailAlert, recipientsOverride?: string[]): Promise<void>;
+  recipients?(): string[];
 }
 
 export interface MailMessage {

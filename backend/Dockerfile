@@ -3,7 +3,7 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm ci
 COPY . .
-RUN npm run build
+RUN npm run build && npm run sample:scenarios && npm run sample:generate
 
 FROM node:24-bookworm-slim AS runtime
 WORKDIR /app

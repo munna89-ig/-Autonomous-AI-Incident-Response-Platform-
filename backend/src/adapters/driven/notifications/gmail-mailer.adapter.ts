@@ -136,12 +136,21 @@ export class GmailMailer
     super(alertCfg);
   }
 
-  async send(alert: EmailAlert) {
+  recipients(): string[] {
+    return [...this.alertCfg.to];
+  }
+
+  async send(alert: EmailAlert, recipientsOverride?: string[]) {
+    const targets =
+      recipientsOverride && recipientsOverride.length > 0
+        ? recipientsOverride
+        : this.alertCfg.to;
     const mime = buildMimeMessage({
       from: this.alertCfg.user,
-      to: this.alertCfg.to.map(clean).join(', '),
+      to: targets.map(clean).join(', '),
       subject: alert.subject,
       text: alert.text,
+      html: alert.html,
       extraHeaders:
         alert.level === 'CRITICAL'
           ? ['X-Priority: 1', 'Importance: high']
@@ -208,6 +217,39 @@ export class ConsoleDevMailer implements TransactionalMailerPort {
   }
 }
 
+export function resolveAlertEmailSummary(
+  env: NodeJS.ProcessEnv = process.env,
+): {
+  enabled: boolean;
+  configured: boolean;
+  provider: 'gmail-oauth' | 'console-log' | 'disabled';
+  recipients: string[];
+} {
+  if (env.ALERT_EMAIL_ENABLED === 'false') {
+    return { enabled: false, configured: false, provider: 'disabled', recipients: [] };
+  }
+  const {
+    GMAIL_USER,
+    GMAIL_CLIENT_ID,
+    GMAIL_CLIENT_SECRET,
+    GMAIL_REFRESH_TOKEN,
+  } = env;
+  const configured = Boolean(
+    GMAIL_USER && GMAIL_CLIENT_ID && GMAIL_CLIENT_SECRET && GMAIL_REFRESH_TOKEN,
+  );
+  const rawTo = env.ALERT_EMAIL_TO?.trim() || GMAIL_USER?.trim() || '';
+  const recipients = rawTo
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return {
+    enabled: true,
+    configured: configured && recipients.length > 0,
+    provider: configured && recipients.length > 0 ? 'gmail-oauth' : 'console-log',
+    recipients,
+  };
+}
+
 /**
  * Builds a mailer from GMAIL_* env vars, or returns undefined when email is
  * not configured. ALERT_EMAIL_TO (comma-separated) defaults to GMAIL_USER.
@@ -229,7 +271,8 @@ export function gmailMailerFromEnv(
     !GMAIL_REFRESH_TOKEN
   )
     return undefined;
-  const to = (env.ALERT_EMAIL_TO ?? GMAIL_USER)
+  const rawTo = env.ALERT_EMAIL_TO?.trim() || GMAIL_USER.trim();
+  const to = rawTo
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);

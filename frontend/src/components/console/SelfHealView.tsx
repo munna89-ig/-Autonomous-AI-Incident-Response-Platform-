@@ -19,6 +19,7 @@ import {
   Globe,
   Layers,
   Loader2,
+  Mail,
   Play,
   Radio,
   RefreshCw,
@@ -35,17 +36,23 @@ import {
 } from "lucide-react";
 import { PageHeader } from "./PageHeader";
 import { useConsole } from "./ConsoleContext";
+import { ChartCard, CountUp, Donut, HBars, Ring, TONE } from "./charts";
 import {
+  approveAndPushCommit,
   approveSelfHealCase,
+  fetchEmailAlertStatus,
   fetchRecentCommits,
   fetchSelfHealCaseDetail,
   fetchSelfHealCases,
   fetchSelfHealStatus,
   ingestUniversalSignal,
+  rejectStagedCommit,
   rollbackSelfHealCase,
+  sendTestAlertEmail,
   simulateBackendFault,
   testLiveProbe,
   type AgentStepItem,
+  type EmailAlertStatusResponse,
   type GitCommitItem,
   type GuardrailDecisionItem,
   type SelfHealCase,
@@ -64,12 +71,12 @@ const PIPELINE_STAGES: readonly {
   label: string;
   icon: typeof Zap;
 }[] = [
-  { id: "INGEST", num: "01", label: "Ingest & Incident", icon: Zap },
-  { id: "GUARDRAIL", num: "02", label: "5-Layer Shield", icon: Shield },
-  { id: "OBSERVE", num: "03", label: "Observe & Tools", icon: Search },
-  { id: "PLAN", num: "04", label: "LLM Plan", icon: Layers },
-  { id: "ACT", num: "05", label: "Fix & Sandbox", icon: Code2 },
-  { id: "VERIFY", num: "06", label: "Live Proof", icon: CheckCircle2 },
+  { id: "INGEST", num: "01", label: "Ingest", icon: Zap },
+  { id: "GUARDRAIL", num: "02", label: "Shield", icon: Shield },
+  { id: "OBSERVE", num: "03", label: "Tools", icon: Search },
+  { id: "PLAN", num: "04", label: "Plan", icon: Layers },
+  { id: "ACT", num: "05", label: "Sandbox", icon: Code2 },
+  { id: "VERIFY", num: "06", label: "Proof", icon: CheckCircle2 },
 ];
 
 const QUICK_PROMPTS = [
@@ -158,7 +165,9 @@ function statusStyle(status: string): string {
   switch (status) {
     case "RESOLVED_AUTO":
     case "APPROVED_AND_APPLIED":
+    case "COMMIT_APPROVED_HEALTHY":
       return "bg-[#dceadf] text-[#1f5134]";
+    case "COMMIT_AWAITING_APPROVAL":
     case "PATCH_VERIFIED_AWAITING_APPROVAL":
     case "AWAITING_APPROVAL":
       return "bg-[#f6ead0] text-[#7c530e]";
@@ -166,6 +175,7 @@ function statusStyle(status: string): string {
       return "bg-[#dde8f7] text-[#1d4c86]";
     case "HALTED_KILL_SWITCH":
     case "ESCALATED":
+    case "COMMIT_REJECTED":
       return "bg-[#f9dcd3] text-[#9b2f14]";
     default:
       return "bg-[#eaede6] text-[#455045]";
@@ -294,8 +304,8 @@ export function SelfHealView() {
   // Judge robustness controls
   const [adapter, setAdapter] = useState<"llm" | "rules" | "fault">("llm");
   const [autonomy, setAutonomy] = useState<"L3" | "L2" | "L1" | "L0">("L3");
-  const [autoApplyPatch, setAutoApplyPatch] = useState<boolean>(false);
-  const [maxSteps, setMaxSteps] = useState<number>(6);
+  const [autoApplyPatch, setAutoApplyPatch] = useState<boolean>(true);
+  const [maxSteps, setMaxSteps] = useState<number>(8);
 
   // Omni-input composer state
   const [tab, setTab] = useState<InputTab>("universal");
@@ -311,6 +321,7 @@ export function SelfHealView() {
   const [liveEvents, setLiveEvents] = useState<SelfHealProgressEvent[]>([]);
   const [isStreamingRun, setIsStreamingRun] = useState(false);
   const [approving, setApproving] = useState(false);
+  const [commitActionBusy, setCommitActionBusy] = useState(false);
   const [rollingBack, setRollingBack] = useState(false);
   const [probeResult, setProbeResult] = useState<{
     fault: string;
@@ -320,20 +331,31 @@ export function SelfHealView() {
   const [probing, setProbing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [originUrl, setOriginUrl] = useState("http://localhost:8080");
+  const [caseFilter, setCaseFilter] = useState<
+    "all" | "healed" | "pending" | "commits" | "escalated"
+  >("all");
+  const [emailStatus, setEmailStatus] =
+    useState<EmailAlertStatusResponse | null>(null);
+  const [emailOpen, setEmailOpen] = useState(false);
+  const [testEmailTo, setTestEmailTo] = useState("");
+  const [sendingTestEmail, setSendingTestEmail] = useState(false);
+  const [testEmailNote, setTestEmailNote] = useState<string | null>(null);
 
   const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const canAct = c.role === "SRE" || c.role === "Platform";
 
   const refreshLists = useCallback(async () => {
     try {
-      const [st, list, gitList] = await Promise.all([
+      const [st, list, gitList, mailSt] = await Promise.all([
         fetchSelfHealStatus(),
         fetchSelfHealCases(),
         fetchRecentCommits().catch(() => ({ count: 0, commits: [] })),
+        fetchEmailAlertStatus().catch(() => null),
       ]);
       setStatus(st);
       setCases(list.cases);
       setCommits(gitList.commits);
+      if (mailSt) setEmailStatus(mailSt);
       setErrorMsg(null);
       if (list.cases.length > 0) {
         setSelectedId((prev) => prev ?? list.cases[0].caseId);
@@ -349,10 +371,11 @@ export function SelfHealView() {
     let active = true;
     void (async () => {
       try {
-        const [st, list, gitList] = await Promise.all([
+        const [st, list, gitList, mailSt] = await Promise.all([
           fetchSelfHealStatus(),
           fetchSelfHealCases(),
           fetchRecentCommits().catch(() => ({ count: 0, commits: [] })),
+          fetchEmailAlertStatus().catch(() => null),
         ]);
         if (!active) return;
         if (typeof window !== "undefined") {
@@ -361,6 +384,7 @@ export function SelfHealView() {
         setStatus(st);
         setCases(list.cases);
         setCommits(gitList.commits);
+        if (mailSt) setEmailStatus(mailSt);
         if (list.cases.length > 0) {
           setSelectedId((prev) => prev ?? list.cases[0].caseId);
         }
@@ -402,7 +426,14 @@ export function SelfHealView() {
             ...prev.filter((p) => p.caseId === ev.caseId),
             ev,
           ]);
-          if (ev.stage === "GUARDRAIL") setSelectedStage("GUARDRAIL");
+          if (ev.stage === "COMMIT_STAGED") setSelectedStage("INGEST");
+          else if (ev.stage === "POST_PUSH_ERROR") {
+            setIsStreamingRun(true);
+            setSelectedStage("OBSERVE");
+            setIncomingFlash(`🚨 ${ev.title} · ${ev.detail.slice(0, 90)}`);
+            if (flashTimer.current) clearTimeout(flashTimer.current);
+            flashTimer.current = setTimeout(() => setIncomingFlash(null), 6000);
+          } else if (ev.stage === "GUARDRAIL") setSelectedStage("GUARDRAIL");
           else if (ev.stage === "AGENT_STEP") setSelectedStage("OBSERVE");
           else if (ev.stage === "PLAN_READY") setSelectedStage("PLAN");
           else if (
@@ -520,13 +551,57 @@ export function SelfHealView() {
     return map;
   }, [visibleSteps, maxSteps]);
 
+  const shieldPassedCount = useMemo(
+    () =>
+      GUARDRAIL_LAYERS.filter((l) => shieldSummary[l].verdict === "ALLOW")
+        .length,
+    [shieldSummary],
+  );
+
+  const filteredCases = useMemo(() => {
+    switch (caseFilter) {
+      case "healed":
+        return cases.filter(
+          (item) =>
+            item.status === "RESOLVED_AUTO" ||
+            item.status === "APPROVED_AND_APPLIED" ||
+            item.status === "COMMIT_APPROVED_HEALTHY",
+        );
+      case "pending":
+        return cases.filter(
+          (item) =>
+            item.status === "PATCH_VERIFIED_AWAITING_APPROVAL" ||
+            item.status === "AWAITING_APPROVAL",
+        );
+      case "commits":
+        return cases.filter(
+          (item) =>
+            item.status === "COMMIT_AWAITING_APPROVAL" ||
+            item.status === "COMMIT_APPROVED_HEALTHY" ||
+            item.status === "COMMIT_REJECTED" ||
+            item.error.sourceType === "git-commit",
+        );
+      case "escalated":
+        return cases.filter(
+          (item) =>
+            item.status === "ESCALATED" ||
+            item.status === "HALTED_KILL_SWITCH" ||
+            item.status === "COMMIT_REJECTED",
+        );
+      default:
+        return cases;
+    }
+  }, [cases, caseFilter]);
+
   const stageHint = useMemo<Record<StageId, string>>(
     () => ({
       INGEST: activeCase ? activeCase.linkedIncidentId : "Tap to view",
       GUARDRAIL:
         (activeCase?.promptInjectionsFlagged ?? 0) > 0
           ? `${activeCase?.promptInjectionsFlagged} Blocked`
-          : "5/5 Clean",
+          : shieldPassedCount === GUARDRAIL_LAYERS.length
+            ? `${shieldPassedCount}/5 Clean`
+            : `${shieldPassedCount}/5 Shield`,
       OBSERVE: `${visibleSteps.length} Steps`,
       PLAN: activePlan ? activePlan.strategy : "Waiting",
       ACT: activeCase?.appliedSourcePatch?.appliedToLiveSource
@@ -540,7 +615,7 @@ export function SelfHealView() {
         ? "Healthy ✓"
         : activeCase?.status ?? "Idle",
     }),
-    [activeCase, visibleSteps.length, activePlan],
+    [activeCase, visibleSteps.length, activePlan, shieldPassedCount],
   );
 
   async function onSubmitUniversal() {
@@ -570,25 +645,29 @@ export function SelfHealView() {
     }
   }
 
-  async function onAnalyzeCommit(sha: string) {
+  async function onAnalyzeCommit(sha: string, stageForApproval = true) {
     setErrorMsg(null);
-    setIsStreamingRun(true);
+    setIsStreamingRun(!stageForApproval);
     setLiveEvents([]);
     setSelectedStage("INGEST");
     try {
       const res = await ingestUniversalSignal({
         commitSha: sha,
         symptom: commitSymptom,
+        stageForApproval,
         autonomy,
         adapter,
         autoApplyVerifiedPatch: autoApplyPatch,
         maxSteps,
-        async: true,
+        async: !stageForApproval,
         forceRerun: true,
       });
       if (res.caseId) {
         setLiveCaseId(res.caseId);
         setSelectedId(res.caseId);
+      }
+      if (stageForApproval) {
+        await refreshLists();
       }
     } catch (err) {
       setIsStreamingRun(false);
@@ -596,10 +675,10 @@ export function SelfHealView() {
     }
   }
 
-  async function onSubmitCustomDiff() {
+  async function onSubmitCustomDiff(stageForApproval = true) {
     if (!customDiff.trim()) return;
     setErrorMsg(null);
-    setIsStreamingRun(true);
+    setIsStreamingRun(!stageForApproval);
     setLiveEvents([]);
     setSelectedStage("INGEST");
     try {
@@ -609,20 +688,58 @@ export function SelfHealView() {
         commitMessage: commitSymptom,
         diff: customDiff,
         input: `${commitSymptom}\n${customDiff}`,
+        stageForApproval,
         autonomy,
         adapter,
         autoApplyVerifiedPatch: autoApplyPatch,
         maxSteps,
-        async: true,
+        async: !stageForApproval,
         forceRerun: true,
       });
       if (res.caseId) {
         setLiveCaseId(res.caseId);
         setSelectedId(res.caseId);
       }
+      if (stageForApproval) {
+        await refreshLists();
+      }
     } catch (err) {
       setIsStreamingRun(false);
       setErrorMsg(err instanceof Error ? err.message : "Diff ingest failed");
+    }
+  }
+
+  async function onApproveAndPushCommit(caseId: string) {
+    setCommitActionBusy(true);
+    setIsStreamingRun(true);
+    setErrorMsg(null);
+    try {
+      await approveAndPushCommit(caseId, {
+        reason: "Approved & pushed commit from GLITCH AGENT",
+        adapter,
+        maxSteps,
+        async: true,
+      });
+    } catch (err) {
+      setIsStreamingRun(false);
+      setErrorMsg(err instanceof Error ? err.message : "Commit approval failed");
+    } finally {
+      setCommitActionBusy(false);
+    }
+  }
+
+  async function onRejectCommit(caseId: string) {
+    setCommitActionBusy(true);
+    setErrorMsg(null);
+    try {
+      await rejectStagedCommit(caseId, "Rejected by operator before push");
+      await refreshLists();
+      const fresh = await fetchSelfHealCaseDetail(caseId);
+      setDetail(fresh);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Commit rejection failed");
+    } finally {
+      setCommitActionBusy(false);
     }
   }
 
@@ -705,6 +822,27 @@ export function SelfHealView() {
     }
   }
 
+  async function onSendTestEmail() {
+    setSendingTestEmail(true);
+    setTestEmailNote(null);
+    try {
+      const res = await sendTestAlertEmail(testEmailTo || undefined);
+      setTestEmailNote(
+        res.delivery.status === "sent"
+          ? `Sent ✓ (${res.delivery.recipientMasked})`
+          : res.delivery.status === "logged"
+            ? "Logged (dev console)"
+            : `Failed: ${res.delivery.error ?? "check Gmail config"}`,
+      );
+      const fresh = await fetchEmailAlertStatus().catch(() => null);
+      if (fresh) setEmailStatus(fresh);
+    } catch (err) {
+      setTestEmailNote(err instanceof Error ? err.message : "Send failed");
+    } finally {
+      setSendingTestEmail(false);
+    }
+  }
+
   function copySnippet(key: string, text: string) {
     void navigator.clipboard.writeText(text);
     setCopiedKey(key);
@@ -732,8 +870,8 @@ export function SelfHealView() {
     <div className="space-y-5">
       <PageHeader
         icon={Wrench}
-        title="Autonomous Self-Heal Studio"
-        hint="Tap any stage in the live flow to inspect how Gemini detects, plans, verifies in sandbox, patches the real source file, and proves recovery."
+        title="GLITCH AGENT"
+        hint="Detect · Shield · Tools · Sandbox · Live Fix"
         right={
           <div className="flex flex-wrap items-center gap-2">
             <span
@@ -757,6 +895,23 @@ export function SelfHealView() {
             </span>
             <button
               type="button"
+              onClick={() => setEmailOpen((v) => !v)}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition ${
+                emailStatus?.configured
+                  ? "bg-[#dceadf] text-[#1f5134]"
+                  : "bg-[var(--h-surface-2)] text-[var(--h-ink-2)]"
+              }`}
+            >
+              <Mail className="h-3.5 w-3.5" />
+              Alerts {emailStatus?.configured ? "ON" : emailStatus?.enabled ? "Log" : "OFF"}
+              {(emailStatus?.sentCount ?? 0) > 0 && (
+                <span className="rounded-full bg-[#1f5134] px-1.5 py-0.5 font-mono text-[10px] text-white">
+                  {emailStatus?.sentCount}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
               onClick={() => void refreshLists()}
               className="h-chip inline-flex items-center gap-1.5"
             >
@@ -766,6 +921,109 @@ export function SelfHealView() {
           </div>
         }
       />
+
+      {emailOpen && (
+        <section className="h-card space-y-3 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <Mail className="h-4 w-4 text-[#28543a]" />
+              <span className="text-xs font-semibold text-[var(--h-ink)]">
+                Critical Email Alerts
+              </span>
+              <span className="rounded-full bg-[#dceadf] px-2.5 py-0.5 font-mono text-[10px] text-[#1f5134]">
+                {emailStatus?.provider ?? "checking"}
+              </span>
+              {emailStatus?.recipientsMasked?.length ? (
+                <span className="font-mono text-[11px] text-[var(--h-ink-3)]">
+                  → {emailStatus.recipientsMasked.join(", ")}
+                </span>
+              ) : null}
+            </div>
+
+            {canAct && (
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="email"
+                  value={testEmailTo}
+                  onChange={(e) => setTestEmailTo(e.target.value)}
+                  placeholder="Optional recipient email..."
+                  className="rounded-full border border-black/10 bg-white/80 px-3 py-1 text-xs text-[var(--h-ink)] outline-none focus:border-[#4f7a5f]"
+                />
+                <button
+                  type="button"
+                  disabled={sendingTestEmail}
+                  onClick={() => void onSendTestEmail()}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#1b201b] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#2d3a2d] disabled:opacity-50"
+                >
+                  {sendingTestEmail ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Send className="h-3.5 w-3.5" />
+                  )}
+                  Test Email
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-[var(--h-ink-2)]">
+            {["SEV-1", "Commit Approval", "Patch Ready", "Post-Push Auto-Heal", "Kill Switch", "Escalation", "Rollback", "Prompt Shield"].map((tag) => (
+              <span key={tag} className="rounded-full bg-[var(--h-surface-2)] px-2.5 py-0.5 font-medium">
+                {tag}
+              </span>
+            ))}
+            {testEmailNote && (
+              <span className="ml-auto rounded-full bg-[#dceadf] px-2.5 py-0.5 font-mono text-[11px] text-[#1f5134]">
+                {testEmailNote}
+              </span>
+            )}
+          </div>
+
+          {(emailStatus?.recent?.length ?? 0) > 0 && (
+            <div className="grid gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
+              {emailStatus!.recent.slice(0, 6).map((item) => (
+                <div
+                  key={item.id}
+                  className="flex items-center justify-between gap-2 rounded-2xl bg-[var(--h-surface-2)] px-3 py-2 text-[11px]"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className={`rounded-full px-1.5 py-0.5 font-mono text-[9px] font-semibold ${
+                          item.level === "CRITICAL"
+                            ? "bg-[#f9dcd3] text-[#9b2f14]"
+                            : item.level === "ACTION_REQUIRED"
+                              ? "bg-[#faf1dc] text-[#7c530e]"
+                              : "bg-[#dceadf] text-[#1f5134]"
+                        }`}
+                      >
+                        {item.level}
+                      </span>
+                      <span className="truncate font-mono text-[10px] text-[var(--h-ink-3)]">
+                        {item.eventType}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 truncate text-[11px] font-medium text-[var(--h-ink)]" title={item.subject}>
+                      {item.subject}
+                    </p>
+                  </div>
+                  <span
+                    className={`shrink-0 rounded-full px-2 py-0.5 font-mono text-[9px] font-semibold ${
+                      item.status === "sent"
+                        ? "bg-[#dceadf] text-[#1f5134]"
+                        : item.status === "failed"
+                          ? "bg-[#f9dcd3] text-[#9b2f14]"
+                          : "bg-black/5 text-[var(--h-ink-2)]"
+                    }`}
+                  >
+                    {item.status}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
       {incomingFlash && (
         <div className="flex items-center justify-between gap-3 rounded-full bg-[#1b201b] px-5 py-2.5 text-xs text-white shadow-lg">
@@ -786,13 +1044,145 @@ export function SelfHealView() {
         </div>
       )}
 
+      {/* 0. LIVE TELEMETRY CHARTS & GRAPHS */}
+      <section className="grid gap-4 lg:grid-cols-3">
+        <ChartCard
+          icon={Activity}
+          title="Outcomes"
+          right={
+            <span className="rounded-full bg-[var(--h-surface-2)] px-2.5 py-0.5 font-mono text-[10px] text-[var(--h-ink-2)]">
+              {cases.length} cases
+            </span>
+          }
+        >
+          {(() => {
+            const healed =
+              (status?.counts.resolvedAuto ?? 0) +
+              (status?.counts.approvedAndApplied ?? 0) +
+              (status?.counts.commitsHealthy ?? 0);
+            const pending =
+              (status?.counts.commitsAwaitingApproval ?? 0) +
+              (status?.counts.patchVerifiedAwaitingApproval ?? 0) +
+              (status?.counts.awaitingApproval ?? 0);
+            const blocked =
+              (status?.counts.needsReview ?? 0) +
+              (status?.counts.haltedKillSwitch ?? 0);
+            const total = healed + pending + blocked;
+            const rate = total > 0 ? Math.round((healed / total) * 100) : 100;
+            return (
+              <Donut
+                caption="GLITCH AGENT outcomes"
+                centre={
+                  <>
+                    <span className="harbor-display text-2xl text-[var(--h-ink)]">
+                      <CountUp value={rate} />%
+                    </span>
+                    <span className="text-[10px] text-[var(--h-ink-3)]">healed</span>
+                  </>
+                }
+                segments={[
+                  { key: "healed", label: "Healed", value: healed, color: TONE.ok },
+                  { key: "pending", label: "Pending", value: pending, color: TONE.warn },
+                  { key: "blocked", label: "Escalated", value: blocked, color: TONE.hot },
+                ]}
+              />
+            );
+          })()}
+        </ChartCard>
+
+        <ChartCard
+          icon={Wrench}
+          title="Tool Latency"
+          right={
+            <span className="font-mono text-[10px] text-[var(--h-ink-3)]">
+              {visibleSteps.length} steps
+            </span>
+          }
+        >
+          <HBars
+            empty="Run a signal to plot tool latency"
+            rows={visibleSteps.slice(-5).map((s) => ({
+              key: `${s.step}-${s.tool}`,
+              label: `#${s.step} ${s.tool}`,
+              value: Math.max(1, s.durationMs),
+              display: `${s.durationMs} ms`,
+              color:
+                s.phase === "Act"
+                  ? TONE.warn
+                  : s.phase === "Reflect"
+                    ? TONE.ok
+                    : s.phase === "Plan"
+                      ? "#6f5cc0"
+                      : TONE.sage,
+            }))}
+          />
+        </ChartCard>
+
+        <ChartCard
+          icon={Shield}
+          title="5-Layer Shield"
+          right={
+            <span className="inline-flex items-center gap-1 font-mono text-[10px] text-[#28543a]">
+              <Database className="h-3 w-3" />
+              {status?.health.dbConnected ? "DB" : "ERR"} {status?.health.dbLatencyMs ?? "—"}ms
+            </span>
+          }
+        >
+          {(() => {
+            const passed = GUARDRAIL_LAYERS.filter(
+              (l) => shieldSummary[l].verdict === "ALLOW",
+            ).length;
+            return (
+              <div className="flex items-center gap-4">
+                <Ring
+                  value={passed / GUARDRAIL_LAYERS.length}
+                  color={passed === GUARDRAIL_LAYERS.length ? TONE.ok : TONE.warn}
+                  size={84}
+                >
+                  <span className="font-mono text-sm font-semibold">
+                    {passed}/{GUARDRAIL_LAYERS.length}
+                  </span>
+                </Ring>
+                <div className="grid flex-1 grid-cols-2 gap-1.5">
+                  {GUARDRAIL_LAYERS.map((layer) => {
+                    const v = shieldSummary[layer].verdict;
+                    const tone =
+                      v === "BLOCKED"
+                        ? "bg-[#fbe4dd] text-[#9b2f14]"
+                        : v === "FLAGGED"
+                          ? "bg-[#faf1dc] text-[#7c530e]"
+                          : "bg-[#e9f3ec] text-[#1f5134]";
+                    return (
+                      <button
+                        key={layer}
+                        type="button"
+                        onClick={() => setSelectedStage("GUARDRAIL")}
+                        title={shieldSummary[layer].reason}
+                        className={`flex items-center justify-between rounded-xl px-2.5 py-1.5 text-[11px] font-medium transition hover:opacity-85 ${tone}`}
+                      >
+                        <span>{layer}</span>
+                        {v === "ALLOW" ? (
+                          <ShieldCheck className="h-3.5 w-3.5" />
+                        ) : (
+                          <ShieldAlert className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })()}
+        </ChartCard>
+      </section>
+
       {/* 1. INTERACTIVE TAP-TO-INSPECT 6-STAGE FLOW GRAPH */}
       <section className="h-card p-5">
         <div className="flex flex-wrap items-center justify-between gap-3 pb-4">
           <div className="flex flex-wrap items-center gap-2">
             <Activity className="h-4 w-4 text-[#4f7a5f]" />
             <span className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--h-ink-3)]">
-              Tap Any Stage to Inspect
+              Live Pipeline
             </span>
             {activeCase && (
               <span
@@ -810,7 +1200,7 @@ export function SelfHealView() {
             <div className="flex items-center gap-1 rounded-full bg-[var(--h-surface-2)] p-1">
               {(
                 [
-                  { id: "llm", label: "Gemini LLM" },
+                  { id: "llm", label: "GLITCH AGENT" },
                   { id: "rules", label: "Rules" },
                   { id: "fault", label: "Chaos" },
                 ] as const
@@ -949,14 +1339,15 @@ export function SelfHealView() {
       <div className="grid gap-5 lg:grid-cols-12">
         <section className="h-card space-y-4 p-6 lg:col-span-8">
           {!activeCase && visibleSteps.length === 0 ? (
-            <div className="flex min-h-[280px] flex-col items-center justify-center text-center">
-              <Bot className="h-10 w-10 text-[var(--h-ink-3)] opacity-40" />
-              <p className="mt-3 text-sm font-medium text-[var(--h-ink)]">
-                Send any input, git diff, or external push below
-              </p>
-              <p className="mt-1 text-xs text-[var(--h-ink-3)]">
-                Tap any of the 6 flow nodes above to inspect every stage live.
-              </p>
+            <div className="flex min-h-[220px] flex-col items-center justify-center gap-2 text-center">
+              <Bot className="h-9 w-9 text-[var(--h-ink-3)] opacity-45" />
+              <p className="text-sm font-medium text-[var(--h-ink)]">Ready</p>
+              <div className="flex flex-wrap justify-center gap-1.5 text-[11px] text-[var(--h-ink-3)]">
+                <span className="rounded-full bg-[var(--h-surface-2)] px-2.5 py-0.5">Input</span>
+                <span className="rounded-full bg-[var(--h-surface-2)] px-2.5 py-0.5">Git Diff</span>
+                <span className="rounded-full bg-[var(--h-surface-2)] px-2.5 py-0.5">Webhook</span>
+                <span className="rounded-full bg-[var(--h-surface-2)] px-2.5 py-0.5">Fault Lab</span>
+              </div>
             </div>
           ) : (
             <>
@@ -978,12 +1369,38 @@ export function SelfHealView() {
                     </span>
                     {activeCase.adapter?.model && (
                       <span className="rounded-full bg-[#1b201b]/5 px-2.5 py-0.5 font-mono text-[10px] text-[var(--h-ink-2)]">
-                        {activeCase.adapter.model}
+                        {/gemini/i.test(activeCase.adapter.model)
+                          ? "GLITCH-Engine"
+                          : activeCase.adapter.model}
                       </span>
                     )}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
+                    {activeCase.status === "COMMIT_AWAITING_APPROVAL" && canAct && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={commitActionBusy || isStreamingRun}
+                          onClick={() => void onApproveAndPushCommit(activeCase.caseId)}
+                          className="inline-flex items-center gap-1.5 rounded-full bg-[#1f5134] px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-[#173d27] disabled:opacity-50"
+                        >
+                          <ShieldCheck className="h-4 w-4" />
+                          {commitActionBusy
+                            ? "Pushing..."
+                            : "Approve & Push Commit"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={commitActionBusy || isStreamingRun}
+                          onClick={() => void onRejectCommit(activeCase.caseId)}
+                          className="inline-flex items-center gap-1.5 rounded-full bg-[#f9dcd3] px-3.5 py-2 text-xs font-semibold text-[#9b2f14] hover:bg-[#f5c8b9] disabled:opacity-50"
+                        >
+                          Reject Commit
+                        </button>
+                      </>
+                    )}
+
                     {(activeCase.status === "AWAITING_APPROVAL" ||
                       activeCase.status === "PATCH_VERIFIED_AWAITING_APPROVAL") &&
                       canAct && (
@@ -1015,6 +1432,56 @@ export function SelfHealView() {
                         </button>
                       )}
                   </div>
+                </div>
+              )}
+
+              {/* PROMINENT WAITING-FOR-APPROVAL BANNER FOR STAGED GIT COMMITS */}
+              {activeCase?.status === "COMMIT_AWAITING_APPROVAL" && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-[#c98a1e]/40 bg-[#faf2de] p-4">
+                  <div className="space-y-1">
+                    <p className="inline-flex items-center gap-2 text-xs font-semibold text-[#7c530e]">
+                      <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-[#c98a1e]" />
+                      WAITING FOR APPROVAL
+                    </p>
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-medium text-[#69470d]">
+                      <span className="rounded-full bg-white/70 px-2 py-0.5">Staged Commit</span>
+                      <ArrowRight className="h-3 w-3" />
+                      <span className="rounded-full bg-white/70 px-2 py-0.5">Approve &amp; Push</span>
+                      <ArrowRight className="h-3 w-3" />
+                      <span className="rounded-full bg-[#dceadf] px-2 py-0.5 text-[#1f5134]">Auto-Heal Guard</span>
+                    </div>
+                  </div>
+                  {canAct && (
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={commitActionBusy || isStreamingRun}
+                        onClick={() => void onApproveAndPushCommit(activeCase.caseId)}
+                        className="inline-flex items-center gap-1.5 rounded-full bg-[#1f5134] px-4 py-2 text-xs font-semibold text-white hover:bg-[#173d27] disabled:opacity-50"
+                      >
+                        <ShieldCheck className="h-4 w-4" />
+                        Approve &amp; Push Commit
+                      </button>
+                      <button
+                        type="button"
+                        disabled={commitActionBusy || isStreamingRun}
+                        onClick={() => void onRejectCommit(activeCase.caseId)}
+                        className="rounded-full bg-white px-3.5 py-2 text-xs font-medium text-[#9b2f14] hover:bg-[#fbe4dd] disabled:opacity-50"
+                      >
+                        Reject
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* POST-PUSH ERROR AUTO-HEAL NOTICE */}
+              {activeCase?.commitGate?.postPushErrorDetected && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#4f7a5f]/30 bg-[#e9f4ec] px-4 py-2.5 text-xs text-[#1f5134]">
+                  <span>
+                    <strong>Post-Push Guard Triggered:</strong>{" "}
+                    {activeCase.commitGate.postPushErrorSummary} → GLITCH AGENT ran automatically.
+                  </span>
                 </div>
               )}
 
@@ -1084,7 +1551,10 @@ export function SelfHealView() {
                         <p className="mt-1 font-mono text-[10px] font-bold">
                           {info.verdict}
                         </p>
-                        <p className="mt-1.5 line-clamp-3 text-[11px] opacity-85">
+                        <p
+                          className="mt-1.5 truncate text-[11px] opacity-85"
+                          title={info.reason}
+                        >
                           {info.reason}
                         </p>
                       </div>
@@ -1316,6 +1786,32 @@ export function SelfHealView() {
               {/* STAGE 06: LIVE BEFORE/AFTER VERIFICATION PROOF */}
               {selectedStage === "VERIFY" && activeCase && (
                 <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-center gap-2 rounded-2xl bg-[var(--h-surface-2)] px-4 py-2.5 text-xs font-semibold">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[#fbe4dd] px-3 py-1 font-mono text-[#9b2f14]">
+                      <AlertTriangle className="h-3.5 w-3.5" /> 500
+                    </span>
+                    <ArrowRight className="h-3.5 w-3.5 text-[var(--h-ink-3)]" />
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[#1b201b] px-3 py-1 font-mono text-[#9ff0b6]">
+                      <Bot className="h-3.5 w-3.5" /> GLITCH AGENT
+                    </span>
+                    <ArrowRight className="h-3.5 w-3.5 text-[var(--h-ink-3)]" />
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-full px-3 py-1 font-mono ${
+                        activeCase.verification?.symptomResolved ||
+                        probeResult?.httpStatus === 200
+                          ? "bg-[#dceadf] text-[#1f5134]"
+                          : "bg-[#faf1dc] text-[#7c530e]"
+                      }`}
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      {probeResult
+                        ? `HTTP ${probeResult.httpStatus}`
+                        : activeCase.verification?.symptomResolved
+                          ? "200 OK"
+                          : "Pending"}
+                    </span>
+                  </div>
+
                   <div className="grid gap-3 sm:grid-cols-3">
                     <div className="rounded-2xl bg-[#fbe4dd] p-4 text-[#9b2f14]">
                       <p className="text-[10px] font-mono uppercase">Before Heal</p>
@@ -1440,13 +1936,38 @@ export function SelfHealView() {
             </div>
           </div>
 
+          <div className="mb-3 flex flex-wrap gap-1">
+            {(
+              [
+                { id: "all", label: "All" },
+                { id: "healed", label: "Healed" },
+                { id: "pending", label: "Pending" },
+                { id: "commits", label: "Commits" },
+                { id: "escalated", label: "Escalated" },
+              ] as const
+            ).map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setCaseFilter(f.id)}
+                className={`rounded-full px-2.5 py-1 text-[10px] font-medium transition ${
+                  caseFilter === f.id
+                    ? "bg-[#1b201b] text-white"
+                    : "bg-[var(--h-surface-2)] text-[var(--h-ink-2)] hover:bg-[#dfe7da]"
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+
           <div className="max-h-[340px] space-y-2 overflow-y-auto pr-1">
-            {cases.length === 0 ? (
-              <p className="rounded-2xl bg-[var(--h-surface-2)] p-4 text-xs text-[var(--h-ink-3)]">
-                No cases yet. Submit any input, diff, or external curl below.
+            {filteredCases.length === 0 ? (
+              <p className="rounded-2xl bg-[var(--h-surface-2)] p-4 text-center text-xs text-[var(--h-ink-3)]">
+                No matching cases
               </p>
             ) : (
-              cases.map((item) => (
+              filteredCases.map((item) => (
                 <button
                   key={item.caseId}
                   type="button"
@@ -1491,9 +2012,9 @@ export function SelfHealView() {
         <div className="flex flex-wrap items-center gap-1.5 pb-4">
           {(
             [
-              { id: "universal", label: "Any Input / Log / JSON", icon: Sparkles },
-              { id: "git", label: "Git Commit / Diff", icon: GitCommitHorizontal },
-              { id: "external", label: "External Push (Live)", icon: Globe },
+              { id: "universal", label: "Input / JSON", icon: Sparkles },
+              { id: "git", label: "Git / Diff", icon: GitCommitHorizontal },
+              { id: "external", label: "Webhook", icon: Globe },
               { id: "lab", label: "Fault Lab", icon: Zap },
             ] as const
           ).map((t) => (
@@ -1520,21 +2041,21 @@ export function SelfHealView() {
                 value={freeformInput}
                 onChange={(e) => setFreeformInput(e.target.value)}
                 rows={3}
-                placeholder="Paste ANY stack trace, log, JSON alert, config bug, or describe any backend issue..."
+                placeholder="Stack trace, log, JSON, or issue..."
                 className="w-full rounded-2xl border border-black/10 bg-white/80 p-3.5 font-mono text-xs text-[var(--h-ink)] focus:border-[#4f7a5f] focus:outline-none"
               />
               <button
                 type="button"
                 disabled={isStreamingRun || c.role === "Manager" || !freeformInput.trim()}
                 onClick={() => void onSubmitUniversal()}
-                className="inline-flex shrink-0 items-center justify-center gap-2 rounded-2xl bg-[#1b201b] px-6 py-3 text-xs font-medium text-white hover:bg-[#2d3a2d] disabled:opacity-50 lg:w-52"
+                className="inline-flex shrink-0 items-center justify-center gap-2 rounded-2xl bg-[#1b201b] px-6 py-3 text-xs font-medium text-white hover:bg-[#2d3a2d] disabled:opacity-50 lg:w-44"
               >
                 {isStreamingRun ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
                 ) : (
                   <Send className="h-4 w-4" />
                 )}
-                {isStreamingRun ? "Agent Solving..." : "Create Incident & Heal"}
+                {isStreamingRun ? "Solving..." : "Run GLITCH"}
               </button>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
@@ -1575,10 +2096,10 @@ export function SelfHealView() {
                     <button
                       type="button"
                       disabled={isStreamingRun || c.role === "Manager"}
-                      onClick={() => void onAnalyzeCommit(cm.sha)}
+                      onClick={() => void onAnalyzeCommit(cm.sha, true)}
                       className="shrink-0 rounded-full bg-[#1b201b] px-3 py-1 text-[11px] text-white disabled:opacity-50"
                     >
-                      Inspect
+                      Stage for Approval
                     </button>
                   </div>
                 ))}
@@ -1615,15 +2136,26 @@ export function SelfHealView() {
                 placeholder="Paste ANY git diff (local or external service)..."
                 className="w-full rounded-2xl border border-black/10 bg-white/80 p-3 font-mono text-xs text-[var(--h-ink)]"
               />
-              <button
-                type="button"
-                disabled={isStreamingRun || c.role === "Manager" || !customDiff.trim()}
-                onClick={() => void onSubmitCustomDiff()}
-                className="inline-flex items-center gap-1.5 rounded-full bg-[#1b201b] px-4 py-2 text-xs font-medium text-white disabled:opacity-50"
-              >
-                <GitBranch className="h-3.5 w-3.5" />
-                Analyze &amp; Fix Pushed Diff
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isStreamingRun || c.role === "Manager" || !customDiff.trim()}
+                  onClick={() => void onSubmitCustomDiff(true)}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#1f5134] px-4 py-2 text-xs font-semibold text-white hover:bg-[#173d27] disabled:opacity-50"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  Push Commit (Wait for Approval)
+                </button>
+                <button
+                  type="button"
+                  disabled={isStreamingRun || c.role === "Manager" || !customDiff.trim()}
+                  onClick={() => void onSubmitCustomDiff(false)}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#1b201b] px-4 py-2 text-xs font-medium text-white disabled:opacity-50"
+                >
+                  <GitBranch className="h-3.5 w-3.5" />
+                  Analyze &amp; Heal Directly
+                </button>
+              </div>
             </div>
           </div>
         )}

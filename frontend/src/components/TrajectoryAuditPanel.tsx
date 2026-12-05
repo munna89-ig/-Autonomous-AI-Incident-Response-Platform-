@@ -83,7 +83,7 @@ export function TrajectoryAuditPanel({
           <div className="flex items-center gap-2">
             <Bot className="h-4 w-4 text-violet-400" />
             <h2 className="text-sm font-semibold text-zinc-100">
-              Phase 7 • Bounded Agent Trajectory &amp; 5 Guardrail Layers
+              Phase 7 • GLITCH AGENT Trajectory &amp; 5 Guardrail Layers
             </h2>
             <EvidenceBadge tag={liveAgentRun ? "measured" : "simulated"} />
           </div>
@@ -96,7 +96,7 @@ export function TrajectoryAuditPanel({
               }
               className="rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-[11px] text-zinc-200 focus:outline-none"
             >
-              <option value="llm">Gemini LLM (Circuit Breaker)</option>
+              <option value="llm">GLITCH AGENT (Circuit Breaker)</option>
               <option value="rules">Deterministic Rules</option>
               <option value="fault">Fault Adapter (Scenario R)</option>
             </select>
@@ -110,7 +110,7 @@ export function TrajectoryAuditPanel({
               className="inline-flex items-center gap-1 rounded border border-violet-500/50 bg-violet-500/20 px-2.5 py-1 text-[11px] font-semibold text-violet-200 hover:bg-violet-500/30 disabled:opacity-40 disabled:cursor-not-allowed transition"
             >
               <Play className="h-3 w-3" />
-              {runningAgent ? "Running..." : "Run Agent"}
+              {runningAgent ? "Running..." : "Run GLITCH AGENT"}
             </button>
             <button
               type="button"
@@ -143,9 +143,13 @@ export function TrajectoryAuditPanel({
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-violet-500/30 bg-violet-950/20 px-3 py-1.5 font-mono text-[11px] text-violet-200">
             <span>
               run={liveAgentRun.runId} • adapter=
-              <strong>{liveAgentRun.adapter.adapter}</strong>
+              <strong>
+                {liveAgentRun.adapter.adapter === "llm"
+                  ? "GLITCH AGENT"
+                  : liveAgentRun.adapter.adapter}
+              </strong>
               {liveAgentRun.adapter.model
-                ? ` (${liveAgentRun.adapter.model})`
+                ? ` (${/gemini/i.test(liveAgentRun.adapter.model) ? "GLITCH-Engine" : liveAgentRun.adapter.model})`
                 : ""}{" "}
               • breaker={liveAgentRun.adapter.circuitState ?? "CLOSED"} •
               outcome=<strong>{liveAgentRun.outcome}</strong>

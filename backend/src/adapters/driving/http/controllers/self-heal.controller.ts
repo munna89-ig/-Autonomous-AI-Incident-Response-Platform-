@@ -8,6 +8,7 @@ import {
   HttpCode,
   Inject,
   NotFoundException,
+  Optional,
   Param,
   Post,
   Req,
@@ -49,6 +50,7 @@ import {
   extractBearerToken,
   requireMutatingIdentity,
 } from '../auth-context.js';
+import { CriticalAlertDispatcher } from '../critical-alert-dispatcher.service.js';
 import { SelfHealEventBus } from '../self-heal-bus.service.js';
 import { SelfHealCoordinator } from '../self-heal.coordinator.js';
 
@@ -90,6 +92,7 @@ export class SelfHealController {
     @Inject(TOKENS.tokens) private readonly tokens: TokenService,
     private readonly coordinator: SelfHealCoordinator,
     private readonly bus: SelfHealEventBus,
+    @Optional() private readonly alerts?: CriticalAlertDispatcher,
   ) {}
 
   private webhookSecret(): string {
@@ -147,6 +150,12 @@ export class SelfHealController {
     const counts = {
       total: cases.length,
       resolvedAuto: cases.filter((c) => c.status === 'RESOLVED_AUTO').length,
+      commitsAwaitingApproval: cases.filter(
+        (c) => c.status === 'COMMIT_AWAITING_APPROVAL',
+      ).length,
+      commitsHealthy: cases.filter(
+        (c) => c.status === 'COMMIT_APPROVED_HEALTHY',
+      ).length,
       awaitingApproval: cases.filter((c) => c.status === 'AWAITING_APPROVAL')
         .length,
       patchVerifiedAwaitingApproval: cases.filter(
@@ -488,6 +497,19 @@ export class SelfHealController {
       };
     }
 
+    if (payload.stageForApproval === true) {
+      const staged = await this.coordinator.stageCommit({
+        error: captured,
+        autonomy,
+      });
+      return {
+        staged: true,
+        caseId: staged.case.caseId,
+        linkedIncidentId: staged.case.linkedIncidentId,
+        case: staged.case,
+      };
+    }
+
     const autoApplyVerifiedPatch = payload.autoApplyVerifiedPatch === true;
     if (payload.async === true) {
       const preview = this.coordinator.captureAsync(captured, autonomy, {
@@ -800,6 +822,20 @@ export class SelfHealController {
         status: updated.status,
         case: updated,
       });
+      if (updated.appliedSourcePatch?.appliedToLiveSource) {
+        this.alerts?.notifyEvent({
+          stream: `self-heal/${updated.caseId}`,
+          type: 'self_heal.source_patched',
+          payload: {
+            caseId: updated.caseId,
+            linkedIncidentId: updated.linkedIncidentId,
+            actor: identity.actor ?? 'operator',
+            filePath: updated.appliedSourcePatch.filePath,
+            beforeHash: updated.appliedSourcePatch.beforeHash,
+            afterHash: updated.appliedSourcePatch.afterHash,
+          },
+        });
+      }
       return { case: updated };
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Approval failed';
@@ -857,9 +893,115 @@ export class SelfHealController {
         status: updated.status,
         case: updated,
       });
+      this.alerts?.notifyEvent({
+        stream: `self-heal/${updated.caseId}`,
+        type: 'self_heal.rolled_back',
+        payload: {
+          caseId: updated.caseId,
+          linkedIncidentId: updated.linkedIncidentId,
+          actor: identity.actor ?? 'operator',
+          reason,
+          filePath: updated.appliedSourcePatch?.filePath ?? '',
+        },
+      });
       return { case: updated };
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Rollback failed';
+      if (msg.includes('not found')) throw new NotFoundException(msg);
+      throw new BadRequestException(msg);
+    }
+  }
+
+  @Post('cases/:caseId/approve-commit')
+  @HttpCode(200)
+  async approveCommit(
+    @Param('caseId') caseId: string,
+    @Headers() headers: Record<string, string | undefined>,
+    @Body() body: Record<string, unknown>,
+  ) {
+    const identity = await requireMutatingIdentity(
+      headers,
+      this.users,
+      this.tokens,
+    );
+    assertIdentityPermission(identity, 'remediation:decide');
+    const reason =
+      typeof body?.reason === 'string' && body.reason.trim()
+        ? body.reason.trim().slice(0, 300)
+        : 'Operator approved & pushed Git commit';
+    const adapterOverride =
+      body?.adapter === 'llm' ||
+      body?.adapter === 'rules' ||
+      body?.adapter === 'fault'
+        ? body.adapter
+        : undefined;
+    const budgetLimits: Partial<AgentBudgetLimits> = {};
+    if (
+      typeof body?.maxSteps === 'number' &&
+      body.maxSteps >= 2 &&
+      body.maxSteps <= 12
+    ) {
+      budgetLimits.maxSteps = Math.floor(body.maxSteps);
+      budgetLimits.maxToolCalls = Math.floor(body.maxSteps);
+    }
+
+    if (body?.async === true) {
+      void this.coordinator
+        .approveCommit({
+          caseId,
+          actor: identity.actor ?? 'operator',
+          role: identity.operatorRole ?? 'SRE',
+          reason,
+          adapterOverride,
+          budgetLimits,
+        })
+        .catch(() => undefined);
+      return { accepted: true, async: true, caseId };
+    }
+
+    try {
+      return await this.coordinator.approveCommit({
+        caseId,
+        actor: identity.actor ?? 'operator',
+        role: identity.operatorRole ?? 'SRE',
+        reason,
+        adapterOverride,
+        budgetLimits,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Commit approval failed';
+      if (msg.includes('not found')) throw new NotFoundException(msg);
+      throw new BadRequestException(msg);
+    }
+  }
+
+  @Post('cases/:caseId/reject-commit')
+  @HttpCode(200)
+  async rejectCommit(
+    @Param('caseId') caseId: string,
+    @Headers() headers: Record<string, string | undefined>,
+    @Body() body: Record<string, unknown>,
+  ) {
+    const identity = await requireMutatingIdentity(
+      headers,
+      this.users,
+      this.tokens,
+    );
+    assertIdentityPermission(identity, 'remediation:decide');
+    const reason =
+      typeof body?.reason === 'string' && body.reason.trim()
+        ? body.reason.trim().slice(0, 300)
+        : 'Rejected suspicious commit before push';
+
+    try {
+      return await this.coordinator.rejectCommit({
+        caseId,
+        actor: identity.actor ?? 'operator',
+        role: identity.operatorRole ?? 'SRE',
+        reason,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Commit rejection failed';
       if (msg.includes('not found')) throw new NotFoundException(msg);
       throw new BadRequestException(msg);
     }

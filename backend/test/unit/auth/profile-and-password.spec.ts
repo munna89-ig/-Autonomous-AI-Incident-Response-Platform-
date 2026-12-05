@@ -1,7 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import type { DataSource } from 'typeorm';
+import { describe, expect, it, vi } from 'vitest';
 import { BcryptPasswordHasher } from '../../../src/adapters/driven/auth/bcrypt-password-hasher.adapter.js';
 import { HmacTokenService } from '../../../src/adapters/driven/auth/hmac-token.adapter.js';
 import { NodeAuthCrypto } from '../../../src/adapters/driven/auth/node-crypto.adapter.js';
+import { PostgresUserRepository } from '../../../src/adapters/driven/persistence/postgres-user-repository.adapter.js';
 import { AuthController } from '../../../src/adapters/driving/http/controllers/auth.controller.js';
 import {
   type CreateUserRecord,
@@ -209,5 +211,47 @@ describe('AuthController profile & password management', () => {
       password: 'NewPassword!456',
     });
     expect(loggedIn.accessToken).toBeTruthy();
+  });
+});
+
+describe('PostgresUserRepository.updateProfile TypeORM RETURNING tuple handling', () => {
+  it('unwraps [rows[], affectedCount] returned by TypeORM for PostgreSQL UPDATE ... RETURNING', async () => {
+    const avatar =
+      'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q==';
+    const dbRow = {
+      id: '11111111-1111-4111-8111-111111111111',
+      full_name: 'Nusrat Jahan',
+      email: 'sre@chabagan.ops',
+      password_hash: '$2b$04$hash',
+      role: 'SRE',
+      team_id: 'TEAM-PLATFORM',
+      avatar_url: avatar,
+      is_active: true,
+      last_login_at: '2026-12-05T05:00:00.000Z',
+      created_at: '2026-12-01T00:00:00.000Z',
+      updated_at: '2026-12-05T06:58:00.000Z',
+    };
+    const query = vi
+      .fn()
+      .mockResolvedValueOnce([[dbRow], 1])
+      .mockResolvedValueOnce([[], 0]);
+    const repo = new PostgresUserRepository({ query } as unknown as DataSource);
+
+    const updated = await repo.updateProfile(
+      dbRow.id,
+      { fullName: dbRow.full_name, avatarUrl: avatar },
+      new Date('2026-12-05T06:58:00.000Z'),
+    );
+    expect(updated).not.toBeNull();
+    expect(updated?.id).toBe(dbRow.id);
+    expect(updated?.role).toBe(UserRole.SRE);
+    expect(updated?.avatarUrl).toBe(avatar);
+
+    const missing = await repo.updateProfile(
+      '99999999-9999-4999-8999-999999999999',
+      { fullName: 'Missing User', avatarUrl: null },
+      new Date('2026-12-05T06:58:00.000Z'),
+    );
+    expect(missing).toBeNull();
   });
 });

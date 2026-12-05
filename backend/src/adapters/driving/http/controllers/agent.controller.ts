@@ -8,6 +8,7 @@ import {
   HttpCode,
   Inject,
   NotFoundException,
+  Optional,
   Param,
   Post,
 } from '@nestjs/common';
@@ -43,6 +44,7 @@ import {
 } from '../../../../domain/use-cases/agent.js';
 import { agentConfig } from '../../../../config/config.loader.js';
 import { buildReasoningAdapter } from '../../../../reasoning.module.js';
+import { CriticalAlertDispatcher } from '../critical-alert-dispatcher.service.js';
 
 @Controller('agent')
 export class AgentController {
@@ -55,6 +57,7 @@ export class AgentController {
     private readonly meta: SelfObservabilityPort,
     @Inject(TOKENS.users) private readonly users: UserRepository,
     @Inject(TOKENS.tokens) private readonly tokens: TokenService,
+    @Optional() private readonly alerts?: CriticalAlertDispatcher,
   ) {}
 
   private async serviceTeams(serviceId: string): Promise<string[]> {
@@ -301,7 +304,7 @@ export class AgentController {
         )
       : [];
 
-    return setKillSwitch(this.store, this.clock, {
+    const out = await setKillSwitch(this.store, this.clock, {
       active,
       actor,
       actorUserId: identity.actorUserId,
@@ -313,6 +316,17 @@ export class AgentController {
           ? body.idempotencyKey
           : headers['idempotency-key'],
     });
+    this.alerts?.notifyEvent({
+      stream: 'system/kill-switch',
+      type: active ? 'kill_switch.engaged' : 'kill_switch.released',
+      payload: {
+        actor,
+        role: role ?? 'SRE',
+        reason,
+        affectedIncidents: openIncidentIds.length,
+      },
+    });
+    return out;
   }
 
   @Post('approval-timeout/:incidentId')

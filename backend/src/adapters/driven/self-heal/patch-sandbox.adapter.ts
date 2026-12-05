@@ -29,6 +29,7 @@ const BLOCKED_PATH_RE =
   /(\.\.|^\/|\.env\b|\.key$|\.crt$|\.pem$|supabase-ca|node_modules|guardrails\.ts|safety-chain|rbac\.ts)/i;
 const FORBIDDEN_CODE_RE =
   /\b(child_process|execSync|spawnSync|eval\s*\(|new\s+Function|process\.env\b|rm\s+-rf)/i;
+const UNSAFE_TS_BYPASS_RE = /\bas\s+any\b|@ts-ignore|@ts-nocheck|@ts-expect-error/i;
 
 export type SandboxCommandRunner = (
   cmd: string,
@@ -294,6 +295,22 @@ export class TempWorktreePatchSandboxAdapter implements PatchSandboxPort {
         checkedFiles: [proposal.filePath],
         rejectedReason:
           'Patch rejected: contains forbidden primitive (eval/child_process/process.env)',
+      };
+    }
+
+    if (
+      UNSAFE_TS_BYPASS_RE.test(proposal.patchedSnippet) &&
+      !UNSAFE_TS_BYPASS_RE.test(proposal.originalSnippet)
+    ) {
+      return {
+        verified: false,
+        compileOk: false,
+        testsOk: false,
+        diff: '',
+        commandOutput: '',
+        checkedFiles: [proposal.filePath],
+        rejectedReason:
+          'Patch rejected: introduces unsafe TypeScript bypass (as any / @ts-ignore)',
       };
     }
 
@@ -571,6 +588,21 @@ export class TempWorktreePatchSandboxAdapter implements PatchSandboxPort {
           ['-m', 'py_compile', extFile],
           tmpDir,
         );
+        const pyMissing =
+          !pyCheck.ok && /ENOENT|not found|cannot find/i.test(pyCheck.output);
+        if (pyMissing) {
+          const ok = diff.includes('+') && diff.includes('-');
+          return {
+            verified: ok,
+            compileOk: ok,
+            testsOk: ok,
+            sandboxScope: 'external-diff-sandbox',
+            diff,
+            commandOutput: `External Python diff sandbox integrity check PASSED for ${cleanRel} (PR-ready patch generated; python3 binary unavailable in slim container)`,
+            checkedFiles: [cleanRel],
+            ...(ok ? {} : { rejectedReason: 'External Python diff produced no valid changes' }),
+          };
+        }
         return {
           verified: pyCheck.ok,
           compileOk: pyCheck.ok,

@@ -145,8 +145,8 @@ export function SloBurnPanel({
             </span>
           </div>
           <div className="mt-1 font-mono text-[11px] text-zinc-400">
-            Raw error: {rawErrorPct.toFixed(2)}% ({scenario.rawErrors.toLocaleString()}/
-            {scenario.totalRequests.toLocaleString()})
+            Raw error: {rawErrorPct.toFixed(2)}% ({scenario.rawErrors.toLocaleString("en-US")}/
+            {scenario.totalRequests.toLocaleString("en-US")})
           </div>
         </div>
 
@@ -198,7 +198,7 @@ export function SloBurnPanel({
             <span className="font-mono text-2xl font-bold text-sky-300">
               {scenario.exclusions
                 .reduce((acc, r) => acc + r.removedCount, 0)
-                .toLocaleString()}
+                .toLocaleString("en-US")}
             </span>
             <span className="font-mono text-[11px] text-zinc-500">
               auditable rules
@@ -305,7 +305,7 @@ export function SloBurnPanel({
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-medium text-zinc-200">{ex.label}</span>
                   <span className="font-mono text-[11px] text-sky-300">
-                    -{ex.removedCount.toLocaleString()} reqs
+                    -{ex.removedCount.toLocaleString("en-US")} reqs
                   </span>
                 </div>
                 <div className="mt-1 flex flex-wrap items-center justify-between gap-2 font-mono text-[10px] text-zinc-400">

@@ -58,7 +58,11 @@ function resizeImageToDataUrl(file: File): Promise<string> {
         const y = (size - h) / 2;
         ctx.clearRect(0, 0, size, size);
         ctx.drawImage(img, x, y, w, h);
-        const out = canvas.toDataURL("image/jpeg", 0.84);
+        let out = "";
+        for (const quality of [0.84, 0.72, 0.6, 0.48]) {
+          out = canvas.toDataURL("image/jpeg", quality);
+          if (out.length <= 88_000) break;
+        }
         if (out.length > 88_000) {
           reject(new Error("Compressed image is still too large. Please pick a smaller image."));
           return;
@@ -206,8 +210,8 @@ export function ProfileView() {
     <div className="space-y-6">
       <PageHeader
         icon={UserIcon}
-        title="Personal Information"
-        hint="View and edit your operator profile and profile picture."
+        title="Profile"
+        hint="Name · Avatar · Role"
         right={
           <Link
             href="/change-password"

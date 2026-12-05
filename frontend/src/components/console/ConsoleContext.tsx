@@ -76,12 +76,13 @@ function useConsoleState() {
     Record<string, Partial<ServiceRecord>>
   >({});
   const scenarioVersion = useRef(0);
-  const fixturePath =
-    scenario.code === "F"
-      ? "simulated/demo-F.json"
-      : ["A", "B"].includes(scenario.code)
-        ? `simulated/scenario-${scenario.code}.compact.json`
-        : null;
+  const fixturePath = ["A", "E", "F", "G", "H", "J", "L", "M", "P"].includes(
+    scenario.code,
+  )
+    ? `simulated/demo-${scenario.code}.json`
+    : ["B", "C", "D"].includes(scenario.code)
+      ? `simulated/scenario-${scenario.code}.compact.json`
+      : "simulated/demo-A.json";
   const [savingService, setSavingService] = useState<string | null>(null);
   const [activeStream, setActiveStream] = useState<string | null>(null);
   const [liveEval, setLiveEval] = useState<LiveSloEvaluation | null>(null);

@@ -59,6 +59,40 @@ function detectTarget(input: ReasoningTurnInput): {
   };
 }
 
+function extractRevertPatchFromDiff(
+  rawDiff: string,
+  fallbackFile: string,
+): { filePath: string; originalSnippet: string; patchedSnippet: string } | null {
+  if (!rawDiff || !rawDiff.includes('@@')) return null;
+  const headerMatch =
+    /^\+\+\+\s+b\/(.+)$/m.exec(rawDiff) ??
+    /^diff --git a\/\S+\s+b\/(\S+)$/m.exec(rawDiff);
+  const rawPath = (headerMatch?.[1] ?? fallbackFile).trim().replace(/^backend\//, '');
+  if (!rawPath) return null;
+
+  const removed: string[] = [];
+  const added: string[] = [];
+  let inHunk = false;
+  for (const line of rawDiff.split('\n')) {
+    if (line.startsWith('@@')) {
+      inHunk = true;
+      continue;
+    }
+    if (!inHunk) continue;
+    if (line.startsWith('diff --git') || line.startsWith('--- ') || line.startsWith('+++ ')) {
+      break;
+    }
+    if (line.startsWith('-')) removed.push(line.slice(1));
+    else if (line.startsWith('+')) added.push(line.slice(1));
+  }
+  const originalSnippet = added.join('\n').trim();
+  const patchedSnippet = removed.join('\n').trim();
+  if (!originalSnippet || !patchedSnippet || originalSnippet === patchedSnippet) {
+    return null;
+  }
+  return { filePath: rawPath, originalSnippet, patchedSnippet };
+}
+
 /** Deterministic rules reasoning adapter (zero LLM dependency; also serves as Circuit Breaker fallback). */
 export class DeterministicRulesReasoningAdapter implements Reasoning {
   readonly name = 'rules';
@@ -295,25 +329,19 @@ export class DeterministicRulesReasoningAdapter implements Reasoning {
       };
     }
 
-    if (category === 'GIT_COMMIT_REGRESSION') {
-      return {
-        phase: 'Act',
-        reasoningSummary: `Preparing dry-run GitOps revert PR proposal for commit ${commitSha || 'HEAD'}.`,
-        tool: 'propose_git_revert',
-        args: {
-          commitSha: commitSha || 'HEAD',
-          reason: `Revert regression introduced by commit ${commitSha || 'HEAD'} on ${route}`,
-          targetFiles: sourceFile ? [sourceFile] : [],
-          idempotencyKey: `revert-${input.incidentId}`,
-          dryRun: true,
-        },
-        evidenceIds: verifiedIds,
-        tokens: 140,
-        done: true,
-      };
-    }
+    const rawDiff = typeof errAttrs.diff === 'string' ? errAttrs.diff : '';
+    const errMessage =
+      typeof errAttrs.message === 'string' ? errAttrs.message : '';
+    const diffPatch = extractRevertPatchFromDiff(rawDiff, sourceFile);
+    const mentionsBuggyHelper =
+      sourceFile.endsWith('buggy-discount.helper.ts') ||
+      rawDiff.includes('buggy-discount.helper.ts') ||
+      errMessage.includes('buggy-discount.helper.ts');
 
-    if (category === 'CODE_BUG' && sourceFile.endsWith('buggy-discount.helper.ts')) {
+    if (
+      (category === 'CODE_BUG' || category === 'GIT_COMMIT_REGRESSION') &&
+      mentionsBuggyHelper
+    ) {
       return {
         phase: 'Act',
         reasoningSummary:
@@ -328,6 +356,41 @@ export class DeterministicRulesReasoningAdapter implements Reasoning {
         },
         evidenceIds: verifiedIds,
         tokens: 160,
+        done: true,
+      };
+    }
+
+    if (diffPatch) {
+      return {
+        phase: 'Act',
+        reasoningSummary: `Reverting regression hunk in ${diffPatch.filePath} via sandbox-verified minimal code patch.`,
+        tool: 'propose_code_patch',
+        args: {
+          filePath: diffPatch.filePath,
+          originalSnippet: diffPatch.originalSnippet,
+          patchedSnippet: diffPatch.patchedSnippet,
+          explanation: `Restore safe pre-regression logic in ${diffPatch.filePath} verified in isolated sandbox.`,
+        },
+        evidenceIds: verifiedIds,
+        tokens: 160,
+        done: true,
+      };
+    }
+
+    if (category === 'GIT_COMMIT_REGRESSION') {
+      return {
+        phase: 'Act',
+        reasoningSummary: `Preparing dry-run GitOps revert PR proposal for commit ${commitSha || 'HEAD'}.`,
+        tool: 'propose_git_revert',
+        args: {
+          commitSha: commitSha || 'HEAD',
+          reason: `Revert regression introduced by commit ${commitSha || 'HEAD'} on ${route}`,
+          targetFiles: sourceFile ? [sourceFile] : [],
+          idempotencyKey: `revert-${input.incidentId}`,
+          dryRun: true,
+        },
+        evidenceIds: verifiedIds,
+        tokens: 140,
         done: true,
       };
     }

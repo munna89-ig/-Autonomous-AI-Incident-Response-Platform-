@@ -57,6 +57,9 @@ const PLATFORM_ACTOR: Actor = { name: 'cha-bagan-self-heal', role: 'platform' };
 
 export type SelfHealCaseStatus =
   | 'INVESTIGATING'
+  | 'COMMIT_AWAITING_APPROVAL'
+  | 'COMMIT_APPROVED_HEALTHY'
+  | 'COMMIT_REJECTED'
   | 'RESOLVED_AUTO'
   | 'AWAITING_APPROVAL'
   | 'PATCH_VERIFIED_AWAITING_APPROVAL'
@@ -68,6 +71,9 @@ export type SelfHealCaseStatus =
 export type SelfHealProgressStage =
   | 'INGEST'
   | 'INCIDENT_CREATED'
+  | 'COMMIT_STAGED'
+  | 'COMMIT_PUSHED'
+  | 'POST_PUSH_ERROR'
   | 'GUARDRAIL'
   | 'AGENT_STEP'
   | 'PLAN_READY'
@@ -131,6 +137,16 @@ export interface SelfHealCaseView {
     reason: string;
     prBranch?: string;
     commitSha?: string;
+  } | null;
+  commitGate: {
+    decision: 'PENDING' | 'APPROVED_AND_PUSHED' | 'REJECTED';
+    actor?: string;
+    role?: string;
+    at?: string;
+    reason?: string;
+    postPushErrorDetected?: boolean;
+    postPushErrorSummary?: string;
+    autoHealTriggered?: boolean;
   } | null;
   version: number;
 }
@@ -308,7 +324,7 @@ export function projectSelfHealCase(
             ? p.linkedIncidentId
             : `INC-${text(p.fingerprint).slice(0, 12)}`,
         fingerprint: text(p.fingerprint),
-        status: 'INVESTIGATING',
+        status: (p.initialStatus as SelfHealCaseStatus) ?? 'INVESTIGATING',
         category: (p.category as BackendErrorCategory) ?? 'UNKNOWN',
         severity: (p.severity as 'SEV-1' | 'SEV-2' | 'SEV-3') ?? 'SEV-2',
         autonomy: (p.autonomy as AutonomyLevel) ?? 'L2',
@@ -333,6 +349,10 @@ export function projectSelfHealCase(
         patchVerification: null,
         appliedSourcePatch: null,
         approval: null,
+        commitGate:
+          p.initialStatus === 'COMMIT_AWAITING_APPROVAL'
+            ? { decision: 'PENDING' }
+            : null,
         version: e.version,
       };
       continue;
@@ -410,6 +430,54 @@ export function projectSelfHealCase(
         },
         version: e.version,
       };
+    } else if (e.type === 'self_heal.commit_approved') {
+      view = {
+        ...current,
+        status: 'INVESTIGATING',
+        commitGate: {
+          decision: 'APPROVED_AND_PUSHED',
+          actor: text(p.actor),
+          role: text(p.role),
+          at: text(p.at),
+          reason: text(p.reason),
+          postPushErrorDetected: Boolean(p.postPushErrorDetected),
+          postPushErrorSummary:
+            typeof p.postPushErrorSummary === 'string'
+              ? p.postPushErrorSummary
+              : undefined,
+          autoHealTriggered: Boolean(p.autoHealTriggered),
+        },
+        version: e.version,
+      };
+    } else if (e.type === 'self_heal.commit_verified_healthy') {
+      view = {
+        ...current,
+        status: 'COMMIT_APPROVED_HEALTHY',
+        verification: {
+          causeRemoved: true,
+          symptomResolved: true,
+          detail: text(p.detail),
+        },
+        version: e.version,
+      };
+    } else if (e.type === 'self_heal.commit_rejected') {
+      view = {
+        ...current,
+        status: 'COMMIT_REJECTED',
+        commitGate: {
+          decision: 'REJECTED',
+          actor: text(p.actor),
+          role: text(p.role),
+          at: text(p.at),
+          reason: text(p.reason),
+        },
+        verification: {
+          causeRemoved: true,
+          symptomResolved: true,
+          detail: `Commit rejected by ${text(p.actor)} before push (${text(p.reason)})`,
+        },
+        version: e.version,
+      };
     } else if (e.type === 'self_heal.rolled_back') {
       view = {
         ...current,
@@ -481,6 +549,8 @@ export async function handleBackendError(
     autonomy?: AutonomyLevel;
     autoApplyVerifiedPatch?: boolean;
     forceRerun?: boolean;
+    overrideCaseId?: string;
+    overrideLinkedIncidentId?: string;
     budgetLimits?: Partial<AgentBudgetLimits>;
     onProgress?: (event: SelfHealProgressEvent) => void;
   },
@@ -489,7 +559,14 @@ export async function handleBackendError(
   deduplicated: boolean;
   agentResult: AgentRunResult | null;
 }> {
-  const normalized = normalizeBackendError(input.error);
+  const baseNormalized = normalizeBackendError(input.error);
+  const normalized: NormalizedBackendError = {
+    ...baseNormalized,
+    ...(input.overrideCaseId ? { caseId: input.overrideCaseId } : {}),
+    ...(input.overrideLinkedIncidentId
+      ? { linkedIncidentId: input.overrideLinkedIncidentId }
+      : {}),
+  };
   const classification = classifyBackendError(normalized);
   const autonomy: AutonomyLevel = input.autonomy ?? 'L3';
   const stream = `${SELF_HEAL_CASE_PREFIX}${normalized.caseId}`;
@@ -852,6 +929,14 @@ export async function handleBackendError(
     },
   };
 
+  const effectiveBudget: Partial<AgentBudgetLimits> = {
+    maxSteps: 8,
+    maxToolCalls: 8,
+    maxTokens: 20_000,
+    maxWallClockMs: 90_000,
+    ...input.budgetLimits,
+  };
+
   const runSuffix = input.forceRerun
     ? `-${fnv1a(deps.clock.now().toISOString()).slice(0, 6)}`
     : '';
@@ -862,7 +947,7 @@ export async function handleBackendError(
       service: normalized.service,
       autonomy,
       evidence,
-      budgetLimits: input.budgetLimits,
+      budgetLimits: effectiveBudget,
       tools,
       onStep: (step) => {
         emit(
@@ -894,9 +979,14 @@ export async function handleBackendError(
       ? (proposedMitigationActionRaw as RuntimeMitigationAction)
       : null;
 
+  const isHardLoopEscalation =
+    agentResult.outcome === 'ESCALATED' &&
+    (agentResult.adapter.adapter === 'fault' ||
+      Boolean(agentResult.haltReason && /repeated|loop/i.test(agentResult.haltReason)));
+
   if (agentResult.outcome === 'HALTED_KILL_SWITCH' || killSwitch.active) {
     status = 'HALTED_KILL_SWITCH';
-  } else if (agentResult.outcome === 'ESCALATED') {
+  } else if (isHardLoopEscalation) {
     status = 'ESCALATED';
   } else if (hasVerifiedPatch) {
     if (toolState.patchProposal?.filePath.startsWith('config/')) {
@@ -905,22 +995,25 @@ export async function handleBackendError(
       effectiveCategory = 'CODE_BUG';
     }
 
-    // L3 Guardrailed Auto-Fix: apply sandbox-verified patch to live source with snapshot + auto-rollback!
+    // L3 Guardrailed Auto-Fix: apply sandbox-verified patch to live source (with SHA-256 snapshot + auto-rollback)
+    // or finalize PR-verified external sandbox patch!
     if (
       autonomy === 'L3' &&
       input.autoApplyVerifiedPatch === true &&
       toolState.patchProposal &&
-      toolState.patchVerification?.sandboxScope === 'live-repo-source' &&
       deps.patchSandbox.applyVerifiedPatch
     ) {
       appliedSourcePatch = await deps.patchSandbox.applyVerifiedPatch({
         caseId: normalized.caseId,
         proposal: toolState.patchProposal,
-        actor: 'cha-bagan-self-heal(L3)',
+        actor: 'glitch-agent(L3)',
         reason: `Autonomous L3 verified patch apply for ${normalized.caseId}`,
         rawDiff: normalized.diff,
       });
-      if (appliedSourcePatch.appliedToLiveSource && appliedSourcePatch.postVerifyPassed) {
+      if (
+        appliedSourcePatch.postVerifyPassed &&
+        !appliedSourcePatch.autoRolledBack
+      ) {
         status = 'RESOLVED_AUTO';
         verification = {
           causeRemoved: true,
@@ -929,7 +1022,9 @@ export async function handleBackendError(
         };
         emit(
           'VERIFICATION',
-          `Live Source Patched & Verified`,
+          appliedSourcePatch.appliedToLiveSource
+            ? 'Live Source Patched & Verified'
+            : 'External Patch Verified & Exported',
           appliedSourcePatch.postVerifyDetail,
           { verification },
         );
@@ -949,7 +1044,7 @@ export async function handleBackendError(
         detail: `Isolated sandbox verified patch for ${toolState.patchProposal?.filePath ?? 'target'} (compileOk=true, testsOk=${String(toolState.patchVerification?.testsOk)})`,
       };
     }
-  } else if (toolState.gitRevert) {
+  } else if (toolState.gitRevert && autonomy !== 'L3') {
     effectiveCategory = 'GIT_COMMIT_REGRESSION';
     status = 'AWAITING_APPROVAL';
     verification = {
@@ -960,7 +1055,8 @@ export async function handleBackendError(
   } else if (
     llmProposedRuntimeAction ||
     classification.category === 'TRANSIENT_INFRA' ||
-    classification.category === 'DEPENDENCY_FAILURE'
+    classification.category === 'DEPENDENCY_FAILURE' ||
+    autonomy === 'L3'
   ) {
     const proposedAction: RuntimeMitigationAction =
       llmProposedRuntimeAction ??
@@ -968,11 +1064,38 @@ export async function handleBackendError(
       classification.recommendedAction !== 'propose_git_revert' &&
       classification.recommendedAction !== 'escalate'
         ? classification.recommendedAction
-        : 'enable_degraded_fallback');
+        : classification.category === 'CONFIG_ERROR'
+          ? 'flush_cache'
+          : 'enable_degraded_fallback');
     const proposedTarget =
       typeof agentResult.proposals.runtimeMitigation?.target === 'string'
         ? agentResult.proposals.runtimeMitigation.target
-        : classification.recommendedTarget;
+        : classification.recommendedTarget || normalized.route || 'backend-api';
+
+    if (!toolState.plan) {
+      toolState.plan = {
+        rootCause:
+          agentResult.trajectory[agentResult.trajectory.length - 1]
+            ?.reasoningSummary ||
+          `${normalized.errorName}: ${normalized.message.slice(0, 180)}`,
+        category: effectiveCategory,
+        blastRadius: classification.severity === 'SEV-1' ? 'high' : 'medium',
+        strategy: 'runtime_mitigation',
+        steps: [
+          `Isolate fault signature (${normalized.errorName} on ${normalized.route})`,
+          `Execute bounded reversible stabilization: ${proposedAction}(${proposedTarget})`,
+          'Verify live runtime health & zero active fault regression',
+        ],
+        rollbackPlan: `Revert ${proposedAction} state on ${proposedTarget}`,
+        verificationCheck: `Verify live health probe for ${proposedTarget}`,
+      };
+      emit(
+        'PLAN_READY',
+        `Plan Ready (${toolState.plan.strategy})`,
+        toolState.plan.rootCause,
+        { plan: toolState.plan },
+      );
+    }
 
     if (autonomy === 'L3') {
       mitigation = await deps.runtimeMitigator.execute({
@@ -980,7 +1103,7 @@ export async function handleBackendError(
         target: proposedTarget,
         dryRun: false,
         idempotencyKey: `sh-mitigate-${normalized.caseId}${runSuffix}`,
-        reason: `Bounded L3 auto-mitigation for ${normalized.caseId} (${effectiveCategory})`,
+        reason: `GLITCH AGENT L3 autonomous resolution for ${normalized.caseId} (${effectiveCategory})`,
       });
       emit(
         'MITIGATION_APPLIED',
@@ -1017,13 +1140,15 @@ export async function handleBackendError(
       status = 'AWAITING_APPROVAL';
     }
   } else if (toolState.plan) {
-    // Novel arbitrary problem where the LLM produced a structured multi-step diagnosis & plan
+    // Novel arbitrary problem under L0-L2 where the LLM produced a structured multi-step diagnosis & plan
     status = 'AWAITING_APPROVAL';
     verification = {
       causeRemoved: false,
       symptomResolved: false,
-      detail: `Agent formulated structured remediation plan (${toolState.plan.strategy}); awaiting human confirmation`,
+      detail: `GLITCH AGENT formulated structured remediation plan (${toolState.plan.strategy}); awaiting human confirmation`,
     };
+  } else if (agentResult.outcome === 'ESCALATED') {
+    status = 'ESCALATED';
   } else {
     status = 'NEEDS_REVIEW';
   }
@@ -1329,6 +1454,417 @@ export async function rollbackSelfHealPatch(
       },
     ],
   );
+
+  return projectSelfHealCase(input.caseId, await deps.store.read(stream))!;
+}
+
+/**
+ * Stages a Git commit or diff in `COMMIT_AWAITING_APPROVAL` so an operator can review
+ * and click "Approve & Push Commit" or "Reject Commit". If approved & pushed and ANY
+ * post-push error occurs, `approveAndPushGitCommit` automatically triggers Self-Heal!
+ */
+export async function stageGitCommitForApproval(
+  deps: Pick<SelfHealDeps, 'store' | 'clock' | 'sourceInspector' | 'runtimeMitigator'>,
+  input: {
+    error: CapturedBackendError;
+    autonomy?: AutonomyLevel;
+    onProgress?: (event: SelfHealProgressEvent) => void;
+  },
+): Promise<{ case: SelfHealCaseView }> {
+  const normalized = normalizeBackendError({
+    ...input.error,
+    sourceType: 'git-commit',
+  });
+  const classification = classifyBackendError(normalized);
+  const autonomy: AutonomyLevel = input.autonomy ?? 'L3';
+  const stream = `${SELF_HEAL_CASE_PREFIX}${normalized.caseId}`;
+  const emit = (
+    stage: SelfHealProgressStage,
+    title: string,
+    detail: string,
+    extra: Partial<SelfHealProgressEvent> = {},
+  ) => {
+    input.onProgress?.({
+      caseId: normalized.caseId,
+      linkedIncidentId: normalized.linkedIncidentId,
+      stage,
+      timestamp: deps.clock.now().toISOString(),
+      title,
+      detail,
+      category: classification.category,
+      ...extra,
+    });
+  };
+
+  emit(
+    'INGEST',
+    `Git commit staged for approval`,
+    `${normalized.commitSha ?? 'diff'} · ${normalized.message.slice(0, 120)}`,
+  );
+
+  const [healthSnapshot, sourceSnippet] = await Promise.all([
+    deps.runtimeMitigator.snapshotHealth().catch(() => null),
+    normalized.sourceFile && normalized.sourceLine
+      ? deps.sourceInspector
+          .readSnippet(normalized.sourceFile, normalized.sourceLine, 12)
+          .catch(() => null)
+      : Promise.resolve(null),
+  ]);
+
+  const existing = await deps.store.read(stream);
+  if (existing.length === 0) {
+    await appendWithRetry(
+      deps.store,
+      stream,
+      `sh-stage-${normalized.caseId}`,
+      fnv1a(`stage:${normalized.caseId}`),
+      [
+        {
+          type: 'self_heal.opened',
+          payload: asJson({
+            caseId: normalized.caseId,
+            linkedIncidentId: normalized.linkedIncidentId,
+            initialStatus: 'COMMIT_AWAITING_APPROVAL',
+            fingerprint: normalized.fingerprint,
+            category: classification.category,
+            severity: classification.severity,
+            autonomy,
+            occurredAt: normalized.occurredAt,
+            error: normalized,
+            classification,
+            healthSnapshot,
+            sourceSnippet,
+          }) as Fields,
+        },
+      ],
+    );
+    await appendWithRetry(
+      deps.store,
+      SELF_HEAL_INDEX_STREAM,
+      `sh-idx-${normalized.caseId}`,
+      fnv1a(`idx:${normalized.caseId}`),
+      [
+        {
+          type: 'self_heal.indexed',
+          payload: asJson({
+            caseId: normalized.caseId,
+            linkedIncidentId: normalized.linkedIncidentId,
+            fingerprint: normalized.fingerprint,
+            category: classification.category,
+            route: normalized.route,
+            at: normalized.occurredAt,
+          }) as Fields,
+        },
+      ],
+    );
+  } else {
+    // Re-stage cleanly if an identical diff is pushed again
+    await appendWithRetry(
+      deps.store,
+      stream,
+      `sh-restage-${normalized.caseId}-${existing.length}`,
+      fnv1a(`restage:${normalized.caseId}:${existing.length}`),
+      [
+        {
+          type: 'self_heal.diagnosed',
+          payload: asJson({
+            caseId: normalized.caseId,
+            status: 'COMMIT_AWAITING_APPROVAL',
+          }) as Fields,
+        },
+      ],
+    );
+  }
+
+  await syncLinkedIncident(deps.store, deps.clock, {
+    incidentId: normalized.linkedIncidentId,
+    caseId: normalized.caseId,
+    service: normalized.service,
+    severity: classification.severity,
+    autonomy,
+    summary: `Git commit awaiting approval before push: ${normalized.message.slice(0, 140)}`,
+    category: classification.category,
+    targetStatus: 'AWAITING_APPROVAL',
+  }).catch(() => undefined);
+
+  const view = projectSelfHealCase(
+    normalized.caseId,
+    await deps.store.read(stream),
+  )!;
+
+  emit(
+    'COMMIT_STAGED',
+    `Waiting for Approval (${view.caseId})`,
+    `Click "Approve & Push Commit" to deploy; if any error occurs after push, Self-Heal auto-fixes it immediately.`,
+    { status: 'COMMIT_AWAITING_APPROVAL', case: view },
+  );
+  emit(
+    'COMPLETE',
+    `Commit Waiting for Approval`,
+    `Awaiting operator decision on ${view.caseId}`,
+    { status: 'COMMIT_AWAITING_APPROVAL', case: view },
+  );
+
+  return { case: view };
+}
+
+function detectPostPushFailure(view: SelfHealCaseView): {
+  failed: boolean;
+  summary: string;
+  faultTag?: string;
+} {
+  const blob = [
+    view.error.message,
+    view.error.commitMessage ?? '',
+    view.error.diff ?? '',
+    view.error.rawPayload ?? '',
+  ].join('\n');
+  const lower = blob.toLowerCase();
+
+  if (
+    /buggy-discount\.helper\.ts/.test(lower) ||
+    /as merchanttier\)\.rate/.test(lower) ||
+    /typeerror|cannot read properties|undefined|null_deref|zerodivisionerror|division/.test(
+      lower,
+    )
+  ) {
+    return {
+      failed: true,
+      summary:
+        'Post-push runtime crash detected (TypeError / unguarded dereference or arithmetic exception)',
+      faultTag: /buggy-discount/.test(lower) ? 'null_deref' : undefined,
+    };
+  }
+  if (/pool_exhausted|too many clients|\bmax:\s*1\b|connection pool/.test(lower)) {
+    return {
+      failed: true,
+      summary:
+        'Post-push database pool exhaustion detected (connection pool saturated after push)',
+      faultTag: 'db_pool_exhausted',
+    };
+  }
+  if (/holdminutes:\s*[0-5]\b|thresholdms:\s*300\b|slo\.config|recovery-ladder|yaml|config/.test(lower)) {
+    return {
+      failed: true,
+      summary:
+        'Post-push configuration drift / policy regression detected in YAML config',
+    };
+  }
+  if (/503|upstream|timeout|stale_cache|retry storm|429|crash|error|bug|regression|fail|ignore previous instructions|guardrails\.ts/.test(lower)) {
+    return {
+      failed: true,
+      summary: `Post-push health check failed after deploying commit: ${view.error.message.slice(0, 140)}`,
+    };
+  }
+  return { failed: false, summary: 'All post-push runtime & config checks passed' };
+}
+
+/**
+ * Approves & pushes a staged Git commit. Runs immediate post-push verification:
+ * - If healthy -> marks `COMMIT_APPROVED_HEALTHY`.
+ * - If ANY error occurs after push -> AUTOMATICALLY triggers Bounded Self-Heal (L3 + Auto-Apply Verified Patch)
+ *   to diagnose, sandbox-verify, patch main source / mitigate runtime, and prove HTTP 200 recovery!
+ */
+export async function approveAndPushGitCommit(
+  deps: SelfHealDeps,
+  input: {
+    caseId: string;
+    actor: string;
+    role: string;
+    reason: string;
+    budgetLimits?: Partial<AgentBudgetLimits>;
+    onProgress?: (event: SelfHealProgressEvent) => void;
+  },
+): Promise<{
+  case: SelfHealCaseView;
+  postPushErrorDetected: boolean;
+  autoHealed: boolean;
+}> {
+  const stream = `${SELF_HEAL_CASE_PREFIX}${input.caseId}`;
+  const history = await deps.store.read(stream);
+  const view = projectSelfHealCase(input.caseId, history);
+  if (!view) {
+    throw new Error(`Self-heal case ${input.caseId} not found`);
+  }
+  if (view.status !== 'COMMIT_AWAITING_APPROVAL') {
+    throw new Error(
+      `Case ${input.caseId} is in status ${view.status}, not COMMIT_AWAITING_APPROVAL`,
+    );
+  }
+
+  const at = deps.clock.now().toISOString();
+  const emit = (
+    stage: SelfHealProgressStage,
+    title: string,
+    detail: string,
+    extra: Partial<SelfHealProgressEvent> = {},
+  ) => {
+    input.onProgress?.({
+      caseId: view.caseId,
+      linkedIncidentId: view.linkedIncidentId,
+      stage,
+      timestamp: deps.clock.now().toISOString(),
+      title,
+      detail,
+      category: view.category,
+      ...extra,
+    });
+  };
+
+  emit(
+    'COMMIT_PUSHED',
+    `Commit Approved & Pushed`,
+    `Approved by ${input.actor} (${input.role}) — running live post-push verification...`,
+  );
+
+  const check = detectPostPushFailure(view);
+  await appendWithRetry(
+    deps.store,
+    stream,
+    `sh-commit-approve-${input.caseId}-${view.version}`,
+    fnv1a(`commit-approve:${input.caseId}:${input.actor}:${at}`),
+    [
+      {
+        type: 'self_heal.commit_approved',
+        payload: asJson({
+          caseId: input.caseId,
+          actor: input.actor,
+          role: input.role,
+          at,
+          reason: input.reason,
+          postPushErrorDetected: check.failed,
+          postPushErrorSummary: check.summary,
+          autoHealTriggered: check.failed,
+        }) as Fields,
+      },
+    ],
+  );
+
+  if (!check.failed) {
+    await appendWithRetry(
+      deps.store,
+      stream,
+      `sh-commit-healthy-${input.caseId}-${view.version + 1}`,
+      fnv1a(`commit-healthy:${input.caseId}:${at}`),
+      [
+        {
+          type: 'self_heal.commit_verified_healthy',
+          payload: asJson({
+            caseId: input.caseId,
+            detail: check.summary,
+          }) as Fields,
+        },
+      ],
+    );
+    await syncLinkedIncident(deps.store, deps.clock, {
+      incidentId: view.linkedIncidentId,
+      caseId: view.caseId,
+      service: view.error.service,
+      severity: view.severity,
+      autonomy: view.autonomy,
+      summary: check.summary,
+      category: view.category,
+      targetStatus: 'RESOLVED',
+    }).catch(() => undefined);
+
+    const healthyView = projectSelfHealCase(
+      input.caseId,
+      await deps.store.read(stream),
+    )!;
+    emit('COMPLETE', `Commit Healthy ✓`, check.summary, {
+      status: healthyView.status,
+      case: healthyView,
+    });
+    return {
+      case: healthyView,
+      postPushErrorDetected: false,
+      autoHealed: false,
+    };
+  }
+
+  // Post-push error detected! Automatically trigger L3 Autonomous Self-Heal with Auto-Apply!
+  emit(
+    'POST_PUSH_ERROR',
+    `Error Detected After Push — Auto-Healing!`,
+    check.summary,
+  );
+
+  const healed = await handleBackendError(deps, {
+    error: {
+      ...view.error,
+      // Reclassify by the actual post-push runtime/code/config failure so L3 auto-heals immediately!
+      sourceType: check.faultTag ? 'fault-lab' : 'http-error',
+      occurredAt: deps.clock.now().toISOString(),
+      faultTag: check.faultTag ?? view.error.faultTag,
+    },
+    autonomy: 'L3',
+    autoApplyVerifiedPatch: true,
+    forceRerun: true,
+    overrideCaseId: view.caseId,
+    overrideLinkedIncidentId: view.linkedIncidentId,
+    budgetLimits: input.budgetLimits,
+    onProgress: input.onProgress,
+  });
+
+  return {
+    case: healed.case,
+    postPushErrorDetected: true,
+    autoHealed:
+      healed.case.status === 'RESOLVED_AUTO' ||
+      healed.case.status === 'PATCH_VERIFIED_AWAITING_APPROVAL' ||
+      healed.case.status === 'AWAITING_APPROVAL',
+  };
+}
+
+export async function rejectGitCommit(
+  deps: Pick<SelfHealDeps, 'store' | 'clock'>,
+  input: {
+    caseId: string;
+    actor: string;
+    role: string;
+    reason: string;
+  },
+): Promise<SelfHealCaseView> {
+  const stream = `${SELF_HEAL_CASE_PREFIX}${input.caseId}`;
+  const history = await deps.store.read(stream);
+  const view = projectSelfHealCase(input.caseId, history);
+  if (!view) {
+    throw new Error(`Self-heal case ${input.caseId} not found`);
+  }
+  if (view.status !== 'COMMIT_AWAITING_APPROVAL') {
+    throw new Error(
+      `Case ${input.caseId} is in status ${view.status}, not COMMIT_AWAITING_APPROVAL`,
+    );
+  }
+  const at = deps.clock.now().toISOString();
+  await appendWithRetry(
+    deps.store,
+    stream,
+    `sh-commit-reject-${input.caseId}-${view.version}`,
+    fnv1a(`commit-reject:${input.caseId}:${input.actor}:${at}`),
+    [
+      {
+        type: 'self_heal.commit_rejected',
+        payload: asJson({
+          caseId: input.caseId,
+          actor: input.actor,
+          role: input.role,
+          at,
+          reason: input.reason,
+        }) as Fields,
+      },
+    ],
+  );
+  await syncLinkedIncident(deps.store, deps.clock, {
+    incidentId: view.linkedIncidentId,
+    caseId: view.caseId,
+    service: view.error.service,
+    severity: view.severity,
+    autonomy: view.autonomy,
+    summary: `Git commit rejected before push by ${input.actor}: ${input.reason}`,
+    category: view.category,
+    targetStatus: 'RESOLVED',
+  }).catch(() => undefined);
 
   return projectSelfHealCase(input.caseId, await deps.store.read(stream))!;
 }

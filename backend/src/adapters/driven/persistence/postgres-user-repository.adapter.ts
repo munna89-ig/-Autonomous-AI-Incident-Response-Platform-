@@ -21,6 +21,17 @@ interface DbUserRow {
   updated_at: Date | string;
 }
 
+function extractReturningRow<T>(result: unknown): T | null {
+  if (!Array.isArray(result) || result.length === 0) return null;
+  const first: unknown = result[0];
+  // TypeORM returns [rows[], affectedCount] for PostgreSQL UPDATE/DELETE ... RETURNING
+  // and rows[] directly for SELECT and INSERT ... RETURNING.
+  if (Array.isArray(first)) {
+    return (first[0] as T | undefined) ?? null;
+  }
+  return first as T;
+}
+
 function mapUser(row: DbUserRow): User {
   const role = toUserRole(row.role);
   if (!role) {
@@ -92,7 +103,7 @@ export class PostgresUserRepository implements UserRepository {
 
   async create(record: CreateUserRecord): Promise<User> {
     try {
-      const rows = (await this.db.query(
+      const result: unknown = await this.db.query(
         `INSERT INTO cha_bagan_ops.users (
           id, full_name, email, password_hash, role, team_id, avatar_url,
           is_active, last_login_at, created_at, updated_at
@@ -122,11 +133,12 @@ export class PostgresUserRepository implements UserRepository {
           record.createdAt.toISOString(),
           record.updatedAt.toISOString(),
         ],
-      )) as DbUserRow[];
-      if (!rows[0]) {
+      );
+      const created = extractReturningRow<DbUserRow>(result);
+      if (!created) {
         throw new Error('Failed to create user record');
       }
-      return mapUser(rows[0]);
+      return mapUser(created);
     } catch (err) {
       const code =
         typeof err === 'object' && err !== null && 'code' in err
@@ -155,12 +167,25 @@ export class PostgresUserRepository implements UserRepository {
     input: { fullName: string; avatarUrl: string | null },
     at: Date,
   ): Promise<User | null> {
-    await this.db.query(
+    const result: unknown = await this.db.query(
       `UPDATE cha_bagan_ops.users
        SET full_name = $2, avatar_url = $3, updated_at = $4
-       WHERE id::text = $1`,
+       WHERE id::text = $1
+       RETURNING
+         id::text AS id,
+         full_name,
+         email,
+         password_hash,
+         role,
+         team_id,
+         avatar_url,
+         is_active,
+         last_login_at,
+         created_at,
+         updated_at`,
       [id, input.fullName, input.avatarUrl, at.toISOString()],
     );
-    return this.findById(id);
+    const updated = extractReturningRow<DbUserRow>(result);
+    return updated ? mapUser(updated) : null;
   }
 }

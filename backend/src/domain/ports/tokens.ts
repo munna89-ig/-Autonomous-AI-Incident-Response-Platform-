@@ -18,6 +18,7 @@ export const TOKENS = {
   tokens: Symbol('TokenService'),
   authCrypto: Symbol('AuthCrypto'),
   mailer: Symbol('TransactionalMailer'),
+  alertMailer: Symbol('AlertMailer'),
   sourceInspector: Symbol('SourceInspector'),
   runtimeMitigator: Symbol('RuntimeMitigator'),
   patchSandbox: Symbol('PatchSandbox'),

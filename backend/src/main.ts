@@ -1,14 +1,18 @@
 import './config/local-env.js';
 import { NestFactory } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import type { NextFunction, Request, Response } from 'express';
 import { AppModule } from './app.module.js';
 import type { SelfObservabilityPort } from './domain/ports/driven/observability.port.js';
 import { TOKENS } from './domain/ports/tokens.js';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule, { bodyParser: true });
-  const expressApp = app.getHttpAdapter().getInstance();
-  expressApp.disable('x-powered-by');
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
+    bodyParser: false,
+  });
+  app.useBodyParser('json', { limit: '2mb' });
+  app.useBodyParser('urlencoded', { limit: '2mb', extended: true });
+  app.disable('x-powered-by');
   const meta = app.get<SelfObservabilityPort>(TOKENS.observability);
   app.use((req: Request, res: Response, next: NextFunction) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');

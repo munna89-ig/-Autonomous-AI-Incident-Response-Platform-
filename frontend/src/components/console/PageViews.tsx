@@ -34,7 +34,7 @@ export function IncidentsView() {
       <PageHeader
         icon={Siren}
         title="Incidents"
-        hint="Open, decide and follow an incident end to end"
+        hint="Lifecycle · Safety · Commands"
         right={<StatusChip tone={c.health.alive ? "ok" : "warn"}>{c.health.alive ? "Backend live" : "Offline"}</StatusChip>}
       />
       <IncidentsInsights />
@@ -54,7 +54,7 @@ export function SloView() {
       <PageHeader
         icon={Gauge}
         title="SLO & burn"
-        hint="How fast the error budget is burning"
+        hint="SLI · Burn · Error Budget"
         right={
           <StatusChip tone={burn >= 14.4 ? "hot" : burn >= 1 ? "warn" : "ok"}>
             {burn}x burn
@@ -86,7 +86,7 @@ export function AttributionView() {
       <PageHeader
         icon={GitBranch}
         title="Attribution"
-        hint="What changed, the evidence, and who is affected"
+        hint="Root Cause · Evidence · Blast Radius"
         right={
           <StatusChip tone={c.attributionConfirmed ? "ok" : found ? "warn" : "hot"}>
             {c.attributionConfirmed ? "Confirmed" : found ? "Awaiting confirm" : "Needs review"}
@@ -113,7 +113,7 @@ export function RemediationView() {
       <PageHeader
         icon={Bot}
         title="Remediation"
-        hint="Recovery plan, safety gates and human approval"
+        hint="Plan · Safety Gates · Approval"
         right={<StatusChip tone={tone}>{c.lifecycle.replace("_", " ").toLowerCase()}</StatusChip>}
       />
       <RemediationInsights />
@@ -143,7 +143,7 @@ export function AuditView() {
       <PageHeader
         icon={History}
         title="Audit trail"
-        hint="Every decision, step and agent action"
+        hint="Trajectory · Guardrails · Events"
         right={<StatusChip tone="ok">{c.auditLog.length} events</StatusChip>}
       />
       <AuditInsights />

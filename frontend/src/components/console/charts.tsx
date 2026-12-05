@@ -225,7 +225,11 @@ export function Donut({ segments, centre, caption }: { segments: Segment[]; cent
             </span>
             <span className="tabular-nums text-[var(--h-ink)]">
               {s.value}
-              {total > 0 && <span className="ml-1 text-[var(--h-ink-3)]">{Math.round((s.value / total) * 100)}%</span>}
+              {total > 0 && (
+                <span className="ml-1.5 text-[10px] text-[var(--h-ink-3)]">
+                  ({Math.round((s.value / total) * 100)}%)
+                </span>
+              )}
             </span>
           </li>
         ))}

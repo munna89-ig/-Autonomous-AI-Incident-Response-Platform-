@@ -44,7 +44,7 @@ function Frame({ children }: { children: ReactNode }) {
   }, [router]);
 
   return (
-    <div className="harbor min-h-screen pb-16">
+    <div suppressHydrationWarning className="harbor min-h-screen pb-16">
       <TopNav />
       {/* Keyed by route so each page plays its entrance animation. */}
       <main key={pathname} className="h-page mx-auto max-w-[1600px] px-3 pt-5 md:px-5">
@@ -103,7 +103,10 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
 
   if (!authorized) {
     return (
-      <div className="harbor flex min-h-screen flex-col items-center justify-center gap-4 text-sm text-[#5d665b]">
+      <div
+        suppressHydrationWarning
+        className="harbor flex min-h-screen flex-col items-center justify-center gap-4 text-sm text-[#5d665b]"
+      >
         <span className="h-breathe flex h-14 w-14 items-center justify-center rounded-full bg-[#1b201b] text-[#f6f7f2]">
           <Leaf className="h-6 w-6" />
         </span>

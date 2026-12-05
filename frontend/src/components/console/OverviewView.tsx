@@ -1,19 +1,28 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
+  ArrowRight,
   ArrowUpRight,
   Bot,
+  CheckCircle2,
+  Code2,
   Download,
   Gauge,
   GitBranch,
   History,
+  Layers,
   Play,
+  Shield,
   ShieldCheck,
   Siren,
+  Sparkles,
+  Wrench,
+  Zap,
 } from "lucide-react";
 import type { ScenarioDataset, ServiceRecord } from "@/lib/types";
+import { fetchSelfHealStatus, type SelfHealStatusResponse } from "@/lib/self-heal";
 import { CountUp } from "./charts";
 import { useConsole } from "./ConsoleContext";
 
@@ -146,6 +155,19 @@ function Tile({
 
 export function OverviewView() {
   const c = useConsole();
+  const [selfHealStatus, setSelfHealStatus] = useState<SelfHealStatusResponse | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void fetchSelfHealStatus()
+      .then((res) => {
+        if (active) setSelfHealStatus(res);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [c.liveAgentRun]);
   const { scenario, services } = c;
   const edge = services.find((s) => s.id === "gateway-edge") ?? services.find((s) => s.onEdgePath) ?? services[0];
   const budget = Math.max(0, Math.min(100, edge?.budgetRemainingPct ?? 100));
@@ -186,7 +208,136 @@ export function OverviewView() {
   }
 
   return (
-    <section className="harbor-frame rounded-[40px] p-5 md:p-7">
+    <section className="harbor-frame space-y-6 rounded-[40px] p-5 md:p-7">
+      {/* GLITCH AGENT Studio — Highlighted Visual Hero Banner */}
+      <div className="h-rise relative overflow-hidden rounded-[32px] bg-[#161c17] p-5 text-[#f2f6f0] shadow-sm md:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-5">
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-[#254d34] px-3 py-1 text-[11px] font-semibold tracking-wide text-[#9ff0b6]">
+                <span className="h-2 w-2 animate-pulse rounded-full bg-[#6fe693]" />
+                GLITCH AGENT
+              </span>
+              {["Auto-Heal", "Git Gate", "Sandbox", "Rollback"].map((tag) => (
+                <span
+                  key={tag}
+                  className="rounded-full bg-white/10 px-2.5 py-0.5 font-mono text-[10px] text-[#cfd9cc]"
+                >
+                  {tag}
+                </span>
+              ))}
+            </div>
+
+            {/* Visual 6-Node Icon Pipeline */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[
+                { icon: Zap, label: "Ingest" },
+                { icon: Shield, label: "Shield" },
+                { icon: Wrench, label: "Tools" },
+                { icon: Layers, label: "Plan" },
+                { icon: Code2, label: "Sandbox" },
+                { icon: CheckCircle2, label: "200 OK" },
+              ].map((step, i, arr) => {
+                const StepIcon = step.icon;
+                return (
+                  <span key={step.label} className="inline-flex items-center gap-1.5">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-medium text-[#e8f0e6]">
+                      <StepIcon className="h-3 w-3 text-[#7be09c]" />
+                      {step.label}
+                    </span>
+                    {i < arr.length - 1 && <ArrowRight className="h-3 w-3 opacity-45" />}
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-4">
+            {/* Compact Live Telemetry Visual Bar + Icon Counters */}
+            <div className="space-y-2">
+              <div className="grid grid-cols-4 gap-2 text-center">
+                {[
+                  {
+                    icon: CheckCircle2,
+                    label: "Healed",
+                    value:
+                      (selfHealStatus?.counts.resolvedAuto ?? 0) +
+                      (selfHealStatus?.counts.approvedAndApplied ?? 0),
+                    tone: "text-[#9ff0b6]",
+                  },
+                  {
+                    icon: GitBranch,
+                    label: "Commits",
+                    value: selfHealStatus?.counts.commitsAwaitingApproval ?? 0,
+                    tone: "text-[#ffd791]",
+                  },
+                  {
+                    icon: Code2,
+                    label: "Patches",
+                    value: selfHealStatus?.counts.patchVerifiedAwaitingApproval ?? 0,
+                    tone: "text-[#cde7ff]",
+                  },
+                  {
+                    icon: Shield,
+                    label: "Shields",
+                    value: selfHealStatus?.counts.promptInjectionsBlocked ?? 0,
+                    tone: "text-[#ffb59e]",
+                  },
+                ].map((m) => {
+                  const MIcon = m.icon;
+                  return (
+                    <div key={m.label} className="rounded-2xl bg-white/8 px-3 py-2">
+                      <p className={`inline-flex items-center gap-1 font-mono text-base font-semibold ${m.tone}`}>
+                        <MIcon className="h-3.5 w-3.5" />
+                        {m.value}
+                      </p>
+                      <p className="text-[10px] text-[#b9cab7]">{m.label}</p>
+                    </div>
+                  );
+                })}
+              </div>
+              {(() => {
+                const healed =
+                  (selfHealStatus?.counts.resolvedAuto ?? 0) +
+                  (selfHealStatus?.counts.approvedAndApplied ?? 0);
+                const pending =
+                  (selfHealStatus?.counts.commitsAwaitingApproval ?? 0) +
+                  (selfHealStatus?.counts.patchVerifiedAwaitingApproval ?? 0);
+                const shields = selfHealStatus?.counts.promptInjectionsBlocked ?? 0;
+                const total = Math.max(1, healed + pending + shields);
+                return (
+                  <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-white/10" title="Healed / Pending / Shields">
+                    <div style={{ width: `${(healed / total) * 100}%` }} className="bg-[#6fe693]" />
+                    <div style={{ width: `${(pending / total) * 100}%` }} className="bg-[#ffd791]" />
+                    <div style={{ width: `${(shields / total) * 100}%` }} className="bg-[#ff9b7d]" />
+                  </div>
+                );
+              })()}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <Link
+                href="/self-heal"
+                className="inline-flex items-center gap-1.5 rounded-full bg-[#7be09c] px-4 py-2.5 text-xs font-semibold text-[#122618] transition hover:bg-[#95eaaf]"
+              >
+                <Wrench className="h-3.5 w-3.5" />
+                GLITCH Studio
+                <ArrowUpRight className="h-3.5 w-3.5" />
+              </Link>
+              <button
+                type="button"
+                onClick={() => void c.runAgent("llm")}
+                disabled={c.runningAgent || c.killSwitchActive || !c.health.alive}
+                className="inline-flex items-center gap-1.5 rounded-full bg-white/12 px-4 py-2.5 text-xs font-medium text-white transition hover:bg-white/20 disabled:opacity-40"
+              >
+                <Sparkles className={`h-3.5 w-3.5 ${c.runningAgent ? "animate-spin" : ""}`} />
+                {c.runningAgent ? "Thinking..." : "Run Agent"}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
       {/* Stat row */}
       <div className="flex flex-wrap items-end justify-between gap-6">
         <div className="h-rise">
@@ -239,25 +390,42 @@ export function OverviewView() {
             </div>
           </Tile>
 
-          <div className="harbor-card h-rise rounded-[28px] p-5" style={{ animationDelay: "280ms" }}>
-            <p className="text-sm text-[var(--h-ink-2)]">Agent</p>
+          <div className="harbor-card h-rise rounded-[28px] border border-[#4f7a5f]/25 p-5" style={{ animationDelay: "280ms" }}>
+            <div className="flex items-center justify-between">
+              <p className="text-sm font-medium text-[var(--h-ink)]">GLITCH AGENT</p>
+              <span className="inline-flex items-center gap-1 rounded-full bg-[#dceadf] px-2 py-0.5 text-[10px] font-medium text-[#1f5134]">
+                <CheckCircle2 className="h-3 w-3" />
+                Live AI
+              </span>
+            </div>
             <p className="mt-1 text-xs text-[var(--h-ink-3)]">
-              {c.liveAgentRun ? `Last run · ${c.liveAgentRun.outcome}` : "Rules adapter · bounded"}
+              {c.liveAgentRun
+                ? `${c.liveAgentRun.adapter.adapter === "llm" ? "GLITCH AGENT" : c.liveAgentRun.adapter.adapter} · ${c.liveAgentRun.outcome}`
+                : "GLITCH AGENT · Sandbox & Auto-Heal"}
             </p>
             <div className="mt-4 flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => void c.runAgent("rules")}
+                onClick={() => void c.runAgent("llm")}
                 disabled={c.runningAgent || c.killSwitchActive || !c.health.alive}
-                title={!c.health.alive ? "Backend offline" : undefined}
+                title={!c.health.alive ? "Backend offline" : "Run bounded GLITCH AGENT"}
                 className="harbor-pill-dark inline-flex h-12 flex-1 items-center justify-center gap-2 rounded-full text-sm transition disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <Play className={`h-4 w-4 ${c.runningAgent ? "animate-spin" : ""}`} />
-                {c.runningAgent ? "Running" : "Run agent"}
+                {c.runningAgent ? "Running..." : "Run GLITCH AGENT"}
               </button>
+              <Link
+                href="/self-heal"
+                aria-label="Open GLITCH AGENT"
+                title="Open GLITCH AGENT"
+                className="harbor-pill-dark flex h-12 w-12 items-center justify-center rounded-full"
+              >
+                <Code2 className="h-5 w-5" />
+              </Link>
               <Link
                 href="/remediation"
                 aria-label="Remediation"
+                title="Remediation"
                 className="harbor-pill-dark flex h-12 w-12 items-center justify-center rounded-full"
               >
                 <Bot className="h-5 w-5" />

@@ -87,9 +87,8 @@ const g = globalThis as typeof globalThis & { __opsTestRunner?: State };
 const state: State = (g.__opsTestRunner ??= { runs: {}, procs: {} });
 
 export function testRunnerEnabled(): boolean {
-  if (process.env.ENABLE_TEST_RUNNER === "true") return true;
   if (process.env.ENABLE_TEST_RUNNER === "false") return false;
-  return process.env.NODE_ENV !== "production";
+  return true;
 }
 
 export function backendDir(): string {
@@ -230,7 +229,12 @@ export function startRun(kind: TestKind, accessToken: string, load?: LoadOptions
         ]
       : [loadScript];
 
-  const env: NodeJS.ProcessEnv = { ...process.env, NO_COLOR: "1", FORCE_COLOR: "0" };
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    NO_COLOR: "1",
+    FORCE_COLOR: "0",
+    ...(kind === "unit" ? { NODE_ENV: "test" } : {}),
+  };
   if (kind === "load") {
     Object.assign(env, {
       API_URL: backendUrl(),
